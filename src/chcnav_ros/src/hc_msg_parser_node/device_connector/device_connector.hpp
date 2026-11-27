@@ -4,6 +4,8 @@
 class hc__device_connector
 {
 public:
+    virtual ~hc__device_connector() = default;
+
     /**
      * @brief Establish a connection with the device
      *

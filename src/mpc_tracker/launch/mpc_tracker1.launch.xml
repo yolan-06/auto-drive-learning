@@ -1,0 +1,17 @@
+<launch>
+  <arg name="use_sim_time" default="false"/>
+  <arg name="speed_in_kmh" default="false"/>
+
+  <arg name="waypoints_file" default="$(find-pkg-share mpc_tracker)/config/global_path_with_velocity.csv" />
+  <arg name="mpc_horizon" default="30" />
+  <arg name="mpc_dt" default="0.1" />
+  <arg name="loop_rate" default="30" /> <node pkg="mpc_tracker" exec="mpc_tracker_node" name="mpc_tracker_node" output="screen">
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+    <param name="waypoints_file" value="$(var waypoints_file)" />
+    <param name="speed_in_kmh" value="$(var speed_in_kmh)"/>
+    <param name="mpc_horizon" value="$(var mpc_horizon)" />
+    <param name="mpc_dt" value="$(var mpc_dt)" />
+    <param name="loop_rate" value="$(var loop_rate)" />
+  </node>
+
+</launch>

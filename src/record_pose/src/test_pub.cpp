@@ -1,35 +1,34 @@
-#include "ros/ros.h"
-#include "geometry_msgs/Twist.h"
-#include "geometry_msgs/TransformStamped.h"
-#include "geometry_msgs/PoseStamped.h"
-#include "geometry_msgs/TwistStamped.h"
-#include "geometry_msgs/Pose.h"
+#include <rclcpp/rclcpp.hpp>
+#include <geometry_msgs/msg/twist.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
+#include <geometry_msgs/msg/pose.hpp>
 #include <iostream>
 #include <fstream>
 #include <string>
 #include <vector>
 #include <cmath>
-#include "std_msgs/Float64.h"
+#include <std_msgs/msg/float64.hpp>
 #include <cstdlib>
 #include <math.h>
-#include "geometry_msgs/Pose.h"
-#include "geometry_msgs/Quaternion.h"
-#include "tf/tf.h"
-#include "sensor_msgs/Imu.h"
+#include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/quaternion.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 
 // *** 修改 ***
 // 包含在 record_pose 包内定义的 ecu.h 头文件
-#include "record_pose/ecu.h"
+#include <can_msgs/msg/ecu.hpp>
 
 using namespace std;
 
-class sub_pub
+class sub_pub : public rclcpp::Node
 {
 private:
-    ros::NodeHandle nh;
-    ros::Subscriber sub1;
-    ros::Subscriber sub2;
-    ros::Publisher pub1;
+    rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr sub1;
+    rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr sub2;
+    rclcpp::Publisher<can_msgs::msg::Ecu>::SharedPtr pub1;
     vector<float> a;
     vector<float> b;
     vector<float> a1;
@@ -39,29 +38,29 @@ private:
     vector<float> vr;
 
 public:
-    sub_pub()
+    sub_pub() : rclcpp::Node("test_pub")
     {
-        sub1 = nh.subscribe<geometry_msgs::TwistStamped>("/twist_raw",1000,&sub_pub::Callback,this);
-        sub2 = nh.subscribe<geometry_msgs::PoseStamped>("/gnss_pose",1000,&sub_pub::Callback2,this);
+        sub1 = create_subscription<geometry_msgs::msg::TwistStamped>("/twist_raw", rclcpp::SensorDataQoS(), [this](geometry_msgs::msg::TwistStamped::ConstSharedPtr msg) { Callback(msg); });
+        sub2 = create_subscription<geometry_msgs::msg::PoseStamped>("/gnss_pose", rclcpp::SensorDataQoS(), [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) { Callback2(msg); });
         
         // *** 修改 ***
-        // 发布的消息类型为 record_pose::ecu
-        pub1 = nh.advertise<record_pose::ecu>("/ecu",1000);
+        // 发布的消息类型为 can_msgs::msg::Ecu
+        pub1 = create_publisher<can_msgs::msg::Ecu>("/ecu",1000);
     }
 
-    void Callback(const geometry_msgs::TwistStamped::ConstPtr &p1);
-    void Callback2(const geometry_msgs::PoseStamped::ConstPtr &p2);
+    void Callback(const geometry_msgs::msg::TwistStamped::ConstSharedPtr &p1);
+    void Callback2(const geometry_msgs::msg::PoseStamped::ConstSharedPtr &p2);
     void outfile();
     void outfile5();
 };
 
-void sub_pub::Callback(const geometry_msgs::TwistStamped::ConstPtr &p1)
+void sub_pub::Callback(const geometry_msgs::msg::TwistStamped::ConstSharedPtr &p1)
 {
     // *** 修改 ***
-    // 创建的消息实例类型为 record_pose::ecu
-    record_pose::ecu ecu_msg;
+    // 创建的消息实例类型为 can_msgs::msg::Ecu
+    can_msgs::msg::Ecu ecu_msg;
 
-    ecu_msg.header.stamp = ros::Time::now();
+    ecu_msg.header.stamp = now();
     ecu_msg.header.frame_id = "base_link";
 
     ecu_msg.motor = p1->twist.linear.x * 3.6;
@@ -94,22 +93,22 @@ void sub_pub::Callback(const geometry_msgs::TwistStamped::ConstPtr &p1)
         ecu_msg.shift = 2;
     }
     
-    pub1.publish(ecu_msg);
+    pub1->publish(ecu_msg);
 }
 
-void sub_pub::Callback2(const geometry_msgs::PoseStamped::ConstPtr &p2)
+void sub_pub::Callback2(const geometry_msgs::msg::PoseStamped::ConstSharedPtr &p2)
 {
-    geometry_msgs::Pose pose;
+    geometry_msgs::msg::Pose pose;
     pose.position.x = p2->pose.position.x;
     pose.position.y = p2->pose.position.y;
     a.push_back(pose.position.x);
     b.push_back(pose.position.y);
-    geometry_msgs::Quaternion quat;
+    geometry_msgs::msg::Quaternion quat;
     quat = p2->pose.orientation;
-    tf::Quaternion quat2;
-    tf::quaternionMsgToTF(quat, quat2);
+    tf2::Quaternion quat2;
+    tf2::fromMsg(quat, quat2);
     double roll, pitch, yaw;
-    tf::Matrix3x3(quat2).getRPY(roll, pitch, yaw);
+    tf2::Matrix3x3(quat2).getRPY(roll, pitch, yaw);
     a1.push_back(yaw);
     i++;
 }
@@ -136,10 +135,11 @@ void sub_pub::outfile5()
 
 int main(int argc, char **argv)
 {
-    ros::init(argc, argv,"sub_pub");
-    sub_pub sp;
-    ros::spin();
-    sp.outfile();
-    sp.outfile5();
+    rclcpp::init(argc, argv);
+    auto sp = std::make_shared<sub_pub>();
+    rclcpp::spin(sp);
+    rclcpp::shutdown();
+    sp->outfile();
+    sp->outfile5();
     return 0;
 }

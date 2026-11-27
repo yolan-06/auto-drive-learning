@@ -1,21 +1,20 @@
-#include "chcnav/hc_sentence.h"
-#include "chcnav/hcinspvatzcb.h"
-#include "chcnav/hcrawimub.h"
-#include "chcnav/string.h"
-#include "ros/ros.h"
+#include <chcnav/msg/hc_sentence.hpp>
+#include <chcnav/msg/hc_inspvatzcb.hpp>
+#include <chcnav/msg/hc_rawimub.hpp>
+#include <chcnav/msg/string.hpp>
+#include <rclcpp/rclcpp.hpp>
 
-#include "sensor_msgs/Imu.h"
-#include "sensor_msgs/NavSatFix.h"
-#include "std_msgs/String.h"
+#include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
+#include <std_msgs/msg/string.hpp>
 
-#include "geometry_msgs/TransformStamped.h"
-#include "tf/tf.h"
-#include "tf/transform_broadcaster.h"
-#include "tf2_ros/static_transform_broadcaster.h"
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
-#include <libgen.h>
+#include <tf2_ros/static_transform_broadcaster.h>
+
+#include <filesystem>
 #include <map>
-#include <signal.h>
 #include <stdio.h>
 #include <string>
 
@@ -26,78 +25,78 @@ static FILE *gs_fp__nmea_time_record;
 static FILE *gs_fp__devpvt_time_record;
 static FILE *gs_fp__devimu_time_record;
 
-static void hc_sentence_callback(const chcnav::hc_sentence::ConstPtr &msg);
-static void nmea_sentence_callback(const chcnav::string::ConstPtr &msg);
-static void devpvt_sentence_callback(const chcnav::hcinspvatzcb::ConstPtr &msg);
-static void devimu_sentence_callback(const chcnav::hcrawimub::ConstPtr &msg);
+static void hc_sentence_callback(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void nmea_sentence_callback(const chcnav::msg::String::ConstSharedPtr &msg);
+static void devpvt_sentence_callback(const chcnav::msg::HcInspvatzcb::ConstSharedPtr &msg);
+static void devimu_sentence_callback(const chcnav::msg::HcRawimub::ConstSharedPtr &msg);
 
-static void signal_exit(int sigo)
-{
-    fclose(gs_fp__hc_time_record);
-    fclose(gs_fp__nmea_time_record);
-    fclose(gs_fp__devpvt_time_record);
-    fclose(gs_fp__devimu_time_record);
-
-    return;
-}
-
-/**
- * @brief broadcaste static tf.
- * */
 int main(int argc, char **argv)
 {
-    signal(SIGTERM, signal_exit); // signal to eixt
-    signal(SIGINT, signal_exit);  // signal to eixt
-    signal(SIGKILL, signal_exit); // signal to eixt
+    rclcpp::init(argc, argv);
+    auto node = rclcpp::Node::make_shared("time_uniformity_node");
 
-    ros::init(argc, argv, "time_uniformity_test_node");
-    ros::NodeHandle nh;
-    ros::NodeHandle private_nh("~");
+    auto hc_sentence_sub = node->create_subscription<chcnav::msg::HcSentence>("/chcnav/hc_sentence", 1000, hc_sentence_callback);
+    auto nmea_sentence_sub = node->create_subscription<chcnav::msg::String>("/chcnav/nmea_sentence", 1000, nmea_sentence_callback);
+    auto devpvt_sentence_sub = node->create_subscription<chcnav::msg::HcInspvatzcb>("/chcnav/devpvt", 1000, devpvt_sentence_callback);
+    auto devimu_sentence_sub = node->create_subscription<chcnav::msg::HcRawimub>("/chcnav/devimu", 1000, devimu_sentence_callback);
 
-    ros::Subscriber hc_sentence_sub = private_nh.subscribe("/chcnav/hc_sentence", 1000, hc_sentence_callback);
-    ros::Subscriber nmea_sentence_sub = private_nh.subscribe("/chcnav/nmea_sentence", 1000, nmea_sentence_callback);
-    ros::Subscriber devpvt_sentence_sub = private_nh.subscribe("/chcnav/devpvt", 1000, devpvt_sentence_callback);
-    ros::Subscriber devimu_sentence_sub = private_nh.subscribe("/chcnav/devimu", 1000, devimu_sentence_callback);
+    const auto output_dir = node->declare_parameter<std::string>("output_dir", ".");
+    const std::pair<const char *, FILE **> recordings[] = {
+        {"hc_time_record", &gs_fp__hc_time_record},
+        {"nmea_time_record", &gs_fp__nmea_time_record},
+        {"devpvt_time_record", &gs_fp__devpvt_time_record},
+        {"devimu_time_record", &gs_fp__devimu_time_record},
+    };
+    std::error_code error;
+    std::filesystem::create_directories(output_dir, error);
+    if (error)
+    {
+        RCLCPP_ERROR(node->get_logger(), "Cannot create output directory '%s': %s",
+                     output_dir.c_str(), error.message().c_str());
+        rclcpp::shutdown();
+        return 1;
+    }
 
-    char fp_path[1024];
-    char *dir_path = dirname(argv[0]);
-    snprintf(fp_path, sizeof(fp_path), "%s/%s", dir_path, "hc_time_record");
-    gs_fp__hc_time_record = fopen(fp_path, "w+");
-    printf("%s\n", fp_path);
+    bool ready = true;
+    for (const auto &[filename, recording] : recordings)
+    {
+        const auto path = std::filesystem::path(output_dir) / filename;
+        *recording = fopen(path.c_str(), "w");
+        if (!*recording)
+        {
+            RCLCPP_ERROR(node->get_logger(), "Cannot open recording file '%s'", path.c_str());
+            ready = false;
+            break;
+        }
+    }
 
-    snprintf(fp_path, sizeof(fp_path), "%s/%s", dir_path, "nmea_time_record");
-    gs_fp__nmea_time_record = fopen(fp_path, "w+");
-    printf("%s\n", fp_path);
-
-    snprintf(fp_path, sizeof(fp_path), "%s/%s", dir_path, "devpvt_time_record");
-    gs_fp__devpvt_time_record = fopen(fp_path, "w+");
-    printf("%s\n", fp_path);
-
-    snprintf(fp_path, sizeof(fp_path), "%s/%s", dir_path, "devimu_time_record");
-    gs_fp__devimu_time_record = fopen(fp_path, "w+");
-    printf("%s\n", fp_path);
-
-    ros::spin();
-
-    return 0;
+    if (ready)
+        rclcpp::spin(node);
+    for (const auto &[filename, recording] : recordings)
+    {
+        if (*recording)
+            fclose(*recording);
+    }
+    rclcpp::shutdown();
+    return ready ? 0 : 1;
 }
 
-static void hc_sentence_callback(const chcnav::hc_sentence::ConstPtr &msg)
+static void hc_sentence_callback(const chcnav::msg::HcSentence::ConstSharedPtr &msg)
 {
-    fprintf(gs_fp__hc_time_record, "%lf\n", msg->header.stamp.toSec());
+    fprintf(gs_fp__hc_time_record, "%lf\n", rclcpp::Time(msg->header.stamp).seconds());
 }
 
-static void nmea_sentence_callback(const chcnav::string::ConstPtr &msg)
+static void nmea_sentence_callback(const chcnav::msg::String::ConstSharedPtr &msg)
 {
-    fprintf(gs_fp__nmea_time_record, "%lf\n", msg->header.stamp.toSec());
+    fprintf(gs_fp__nmea_time_record, "%lf\n", rclcpp::Time(msg->header.stamp).seconds());
 }
 
-static void devpvt_sentence_callback(const chcnav::hcinspvatzcb::ConstPtr &msg)
+static void devpvt_sentence_callback(const chcnav::msg::HcInspvatzcb::ConstSharedPtr &msg)
 {
-    fprintf(gs_fp__devpvt_time_record, "%lf\n", msg->header.stamp.toSec());
+    fprintf(gs_fp__devpvt_time_record, "%lf\n", rclcpp::Time(msg->header.stamp).seconds());
 }
 
-static void devimu_sentence_callback(const chcnav::hcrawimub::ConstPtr &msg)
+static void devimu_sentence_callback(const chcnav::msg::HcRawimub::ConstSharedPtr &msg)
 {
-    fprintf(gs_fp__devimu_time_record, "%lf\n", msg->header.stamp.toSec());
+    fprintf(gs_fp__devimu_time_record, "%lf\n", rclcpp::Time(msg->header.stamp).seconds());
 }

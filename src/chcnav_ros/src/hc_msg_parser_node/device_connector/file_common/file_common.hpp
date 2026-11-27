@@ -65,7 +65,7 @@ public:
         if (NULL != this->fp)
             this->status = 1;
 
-        return 0;
+        return this->status == 1 ? 0 : -1;
     }
 
     /**
@@ -77,14 +77,7 @@ public:
      */
     int write(char *data, unsigned int len)
     {
-        while (this->status != 1)
-        {
-            fprintf(stderr, "file open failed, reopen!\n");
-            this->connect();
-            sleep(1);
-        }
-
-        return fwrite((unsigned char *)data, 1, len, this->fp);
+        return -1;
     }
 
     /**
@@ -96,12 +89,8 @@ public:
      */
     int read(char *data, unsigned int maxsize)
     {
-        while (this->status != 1)
-        {
-            fprintf(stderr, "file open failed, reopen!\n");
-            this->connect();
-            sleep(1);
-        }
+        if (this->status != 1)
+            return -1;
         return fread((unsigned char *)data, 1, maxsize, this->fp);
     }
 

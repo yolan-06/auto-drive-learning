@@ -1,3 +1,5 @@
+#include <stdint.h>
+
 #include "hc_cgi_protocol.h"
 
 static unsigned int return_crc32_value(unsigned int i)
@@ -24,7 +26,7 @@ static unsigned int return_crc32_value(unsigned int i)
  * @param ulCRC 通常为0
  * @return uint32_t 返回crc32结果
  * */
-static unsigned int get_crc32_value(unsigned int ulCount, unsigned char *ucBuffer, unsigned int ulCRC)
+static unsigned int get_crc32_value(unsigned int ulCount, const unsigned char *ucBuffer, unsigned int ulCRC)
 {
     if (NULL == ucBuffer)
         return 0;
@@ -47,11 +49,15 @@ static unsigned int get_crc32_value(unsigned int ulCount, unsigned char *ucBuffe
  * @param len 协议总长度（header+crc32+内容）
  * @return int @c 0 校验成功， @c -1 校验失败
  * */
-int hc__cgi_check_crc32(unsigned char *ucBuffer, unsigned int len)
+int hc__cgi_check_crc32(const unsigned char *ucBuffer, unsigned int len)
 {
-    unsigned crc_result, crc_origin;
-    crc_origin = *(unsigned int *)(&ucBuffer[len - 4]);
-    crc_result = get_crc32_value(len - 4, (unsigned char *)(&ucBuffer[0]), 0);
+    if (ucBuffer == NULL || len < 4)
+        return -1;
+    uint32_t crc_origin = (uint32_t)ucBuffer[len - 4]
+        | ((uint32_t)ucBuffer[len - 3] << 8)
+        | ((uint32_t)ucBuffer[len - 2] << 16)
+        | ((uint32_t)ucBuffer[len - 1] << 24);
+    unsigned int crc_result = get_crc32_value(len - 4, ucBuffer, 0);
 
     if (crc_origin == crc_result)
         return 0;

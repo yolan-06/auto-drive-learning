@@ -1,39 +1,44 @@
-#!/usr/bin/env python2
-# -*- coding: utf-8 -*-
+#!/usr/bin/env python3
 
-import rospy
-import pandas as pd
+import csv
+from pathlib import Path
+
+import rclpy
+from ament_index_python.packages import get_package_share_directory
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 import numpy as np
 import math
 from geometry_msgs.msg import PoseStamped, Twist
 from nav_msgs.msg import Odometry
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import tf.transformations as tf
 import os
-from std_srvs.srv import SetBool, SetBoolResponse
+from std_srvs.srv import SetBool
 
-class FrenetPlannerEnhanced:
+class FrenetPlannerEnhanced(Node):
     def __init__(self):
-        rospy.init_node('frenet_planner_enhanced_node', anonymous=True)
+        super().__init__('frenet_planner_enhanced_node', enable_rosout=False)
 
         # --- 参数 ---
-        self.path_file = rospy.get_param('~path_file', 'global_path.csv')
-        self.pose_topic = rospy.get_param('~pose_topic', '/gnss_pose')
-        self.odom_topic = rospy.get_param('~odom_topic', '/odom')
-        self.cmd_vel_topic = rospy.get_param('~cmd_vel_topic', '/cmd_vel')
+        self.path_file = self.declare_parameter('path_file', str(Path(get_package_share_directory('pure_pursuit')) / 'paths' / 'global_path_with_velocity.csv')).value
+        self.pose_topic = self.declare_parameter('pose_topic', '/gnss_pose').value
+        self.odom_topic = self.declare_parameter('odom_topic', '/odom').value
+        self.cmd_vel_topic = self.declare_parameter('cmd_vel_topic', '/cmd_vel').value
         
-        self.output_raw_csv_file = rospy.get_param('~output_raw_csv_file', 'tracking_errors_raw.csv')
-        self.output_downsampled_csv_file = rospy.get_param('~output_downsampled_csv_file', 'tracking_errors_downsampled_1m.csv')
-        self.downsample_interval = rospy.get_param('~downsample_interval', 1.0)
+        self.output_raw_csv_file = self.declare_parameter('output_raw_csv_file', 'tracking_errors_raw.csv').value
+        self.output_downsampled_csv_file = self.declare_parameter('output_downsampled_csv_file', 'tracking_errors_downsampled_1m.csv').value
+        self.downsample_interval = self.declare_parameter('downsample_interval', 1.0).value
         
-        self.output_graph_file = rospy.get_param('~output_graph_file', 'tracking_errors.png')
+        self.output_graph_file = self.declare_parameter('output_graph_file', 'tracking_errors.png').value
         # 【修改】移除了不再需要的 search_window 参数
-        # self.search_window = rospy.get_param('~search_window', 50)
+        # self.search_window = self.declare_parameter('search_window', 50).value
 
         self.ref_path = self.load_path()
         if self.ref_path is None:
-            rospy.signal_shutdown("Failed to load path file.")
-            return
+            raise ValueError(f"Failed to load path file {self.path_file}")
 
         self.ref_s, self.ref_yaw = self.calculate_path_properties()
 
@@ -49,49 +54,49 @@ class FrenetPlannerEnhanced:
         self.s_data, self.l_data, self.heading_error_data, self.velocity_error_data, self.x_data, self.y_data = [], [], [], [], [], []
 
         # --- 订阅者 和 服务 ---
-        self.pose_sub = rospy.Subscriber(self.pose_topic, PoseStamped, self.pose_callback, queue_size=1)
-        self.odom_sub = rospy.Subscriber(self.odom_topic, Odometry, self.odom_callback, queue_size=1)
-        self.cmd_vel_sub = rospy.Subscriber(self.cmd_vel_topic, Twist, self.cmd_vel_callback, queue_size=1)
-        self.trigger_service = rospy.Service('~toggle_logging', SetBool, self.handle_toggle_logging)
-        rospy.loginfo("Service '~toggle_logging' is ready.")
+        self.pose_sub = self.create_subscription(PoseStamped, self.pose_topic, self.pose_callback, qos_profile_sensor_data)
+        self.odom_sub = self.create_subscription(Odometry, self.odom_topic, self.odom_callback, qos_profile_sensor_data)
+        self.cmd_vel_sub = self.create_subscription(Twist, self.cmd_vel_topic, self.cmd_vel_callback, qos_profile_sensor_data)
+        self.trigger_service = self.create_service(SetBool, '~/toggle_logging', self.handle_toggle_logging)
+        self.get_logger().info("Service '~toggle_logging' is ready.")
 
-        rospy.on_shutdown(self.shutdown_hook)
-        rospy.loginfo("Frenet Planner Enhanced Node is running.")
+        self.get_logger().info("Frenet Planner Enhanced Node is running.")
         
     def ensure_dir_exists(self, filepath):
         directory = os.path.dirname(filepath)
         if not os.path.exists(directory):
             try:
                 os.makedirs(directory)
-                rospy.loginfo("Created directory: %s", directory)
+                self.get_logger().info("Created directory: %s" % (directory,))
             except OSError as e:
-                rospy.logerr("Failed to create directory %s: %s", directory, e)
+                self.get_logger().error("Failed to create directory %s: %s" % (directory, e,))
                 
-    def handle_toggle_logging(self, req):
+    def handle_toggle_logging(self, req, _response):
         if req.data:
-            if self.is_triggered: return SetBoolResponse(success=True, message="Logging is already active.")
-            if self.current_pose is None: return SetBoolResponse(success=False, message="Cannot start logging, no pose received yet.")
+            if self.is_triggered: return SetBool.Response(success=True, message="Logging is already active.")
+            if self.current_pose is None: return SetBool.Response(success=False, message="Cannot start logging, no pose received yet.")
             self.is_triggered = True
             # 【修改】开启服务时不再需要计算和存储初始最近点索引
-            rospy.loginfo("Logging started by manual trigger.")
-            return SetBoolResponse(success=True, message="Logging started.")
+            self.get_logger().info("Logging started by manual trigger.")
+            return SetBool.Response(success=True, message="Logging started.")
         else:
-            if not self.is_triggered: return SetBoolResponse(success=True, message="Logging is already stopped.")
+            if not self.is_triggered: return SetBool.Response(success=True, message="Logging is already stopped.")
             self.is_triggered = False
-            rospy.loginfo("Logging stopped by manual trigger.")
-            return SetBoolResponse(success=True, message="Logging stopped.")
+            self.get_logger().info("Logging stopped by manual trigger.")
+            return SetBool.Response(success=True, message="Logging stopped.")
 
     def pose_callback(self, msg):
         self.current_pose = msg.pose
         if self.is_triggered:
             current_x, current_y = self.current_pose.position.x, self.current_pose.position.y
             orientation_q = self.current_pose.orientation
-            _, _, current_yaw = tf.euler_from_quaternion([orientation_q.x, orientation_q.y, orientation_q.z, orientation_q.w])
+            current_yaw = math.atan2(2 * (orientation_q.w * orientation_q.z + orientation_q.x * orientation_q.y),
+                                     1 - 2 * (orientation_q.y**2 + orientation_q.z**2))
             s, l, heading_error = self.cartesian_to_frenet(current_x, current_y, current_yaw)
             velocity_error = self.desired_velocity - self.actual_velocity
             self.s_data.append(s); self.l_data.append(l); self.heading_error_data.append(heading_error)
             self.velocity_error_data.append(velocity_error); self.x_data.append(current_x); self.y_data.append(current_y)
-            rospy.loginfo_throttle(1.0, "s: %.2f, l: %.2f, h_err: %.2f rad, v_err: %.2f m/s", s, l, heading_error, velocity_error)
+            self.get_logger().info("s: %.2f, l: %.2f, h_err: %.2f rad, v_err: %.2f m/s" % (s, l, heading_error, velocity_error,), throttle_duration_sec=1.0)
     
     # 【修改】替换为全局搜索函数
     def find_closest_waypoint(self, current_x, current_y):
@@ -130,7 +135,7 @@ class FrenetPlannerEnhanced:
 
     # ... 其他所有函数 (save_raw_csv, save_downsampled_csv, etc.) 保持不变 ...
     def save_raw_csv(self):
-        rospy.loginfo("Attempting to save raw tracking error data to CSV...")
+        self.get_logger().info("Attempting to save raw tracking error data to CSV...")
         try:
             self.ensure_dir_exists(self.output_raw_csv_file)
             if os.path.exists(self.output_raw_csv_file): os.remove(self.output_raw_csv_file)
@@ -141,13 +146,15 @@ class FrenetPlannerEnhanced:
                 'heading_error_rad': self.heading_error_data[:min_len], 'velocity_error_ms': self.velocity_error_data[:min_len],
                 'x': self.x_data[:min_len], 'y': self.y_data[:min_len]
             }
-            df = pd.DataFrame(error_data_dict)
-            df.to_csv(self.output_raw_csv_file, index=False)
-            rospy.loginfo("Raw tracking error data saved successfully to %s", self.output_raw_csv_file)
+            with open(self.output_raw_csv_file, 'w', newline='') as output:
+                writer = csv.writer(output)
+                writer.writerow(error_data_dict)
+                writer.writerows(zip(*error_data_dict.values()))
+            self.get_logger().info("Raw tracking error data saved successfully to %s" % (self.output_raw_csv_file,))
         except Exception as e:
-            rospy.logerr("Error saving raw data to CSV: %s", e)
+            self.get_logger().error("Error saving raw data to CSV: %s" % (e,))
     def save_downsampled_csv(self):
-        rospy.loginfo("Attempting to save downsampled tracking error data...")
+        self.get_logger().info("Attempting to save downsampled tracking error data...")
         if not self.s_data: return
         try:
             self.ensure_dir_exists(self.output_downsampled_csv_file)
@@ -163,13 +170,15 @@ class FrenetPlannerEnhanced:
                     downsampled_data['x'].append(self.x_data[i])
                     downsampled_data['y'].append(self.y_data[i])
                     last_s_saved = self.s_data[i]
-            df = pd.DataFrame(downsampled_data)
-            df.to_csv(self.output_downsampled_csv_file, index=False)
-            rospy.loginfo("Downsampled tracking error data saved successfully to %s", self.output_downsampled_csv_file)
+            with open(self.output_downsampled_csv_file, 'w', newline='') as output:
+                writer = csv.writer(output)
+                writer.writerow(downsampled_data)
+                writer.writerows(zip(*downsampled_data.values()))
+            self.get_logger().info("Downsampled tracking error data saved successfully to %s" % (self.output_downsampled_csv_file,))
         except Exception as e:
-            rospy.logerr("Error saving downsampled data to CSV: %s", e)
+            self.get_logger().error("Error saving downsampled data to CSV: %s" % (e,))
     def generate_error_graphs(self):
-        rospy.loginfo("Attempting to generate tracking error graphs...")
+        self.get_logger().info("Attempting to generate tracking error graphs...")
         try:
             self.ensure_dir_exists(self.output_graph_file)
             if os.path.exists(self.output_graph_file): os.remove(self.output_graph_file)
@@ -183,25 +192,27 @@ class FrenetPlannerEnhanced:
             axs[2].set_xlabel('S (m)'); axs[2].set_ylabel('Velocity Error (m/s)'); axs[2].set_title('Velocity Error vs. S'); axs[2].grid(True)
             plt.tight_layout(rect=[0, 0.03, 1, 0.95])
             plt.savefig(self.output_graph_file)
-            rospy.loginfo("Tracking error graphs saved to %s", self.output_graph_file)
+            self.get_logger().info("Tracking error graphs saved to %s" % (self.output_graph_file,))
         except Exception as e:
-            rospy.logerr("Error generating graphs: %s", e)
+            self.get_logger().error("Error generating graphs: %s" % (e,))
     def shutdown_hook(self):
-        rospy.loginfo("Shutting down Frenet Planner Enhanced Node. Saving data...")
+        self.get_logger().info("Shutting down Frenet Planner Enhanced Node. Saving data...")
         if not self.s_data:
-            rospy.loginfo("No data collected. Nothing to save.")
+            self.get_logger().info("No data collected. Nothing to save.")
             return
         self.save_raw_csv()
         self.save_downsampled_csv()
         self.generate_error_graphs()
     def load_path(self):
         try:
-            df = pd.read_csv(self.path_file)
-            path = df[['x', 'y']].values
-            rospy.loginfo("Path loaded successfully with %d waypoints.", len(path))
+            with open(self.path_file, newline='') as source:
+                path = np.array([(float(row['x']), float(row['y'])) for row in csv.DictReader(source)])
+            if len(path) < 2:
+                raise ValueError('Expected at least two waypoints')
+            self.get_logger().info("Path loaded successfully with %d waypoints." % (len(path),))
             return path
         except Exception as e:
-            rospy.logerr("Error loading path file: %s", e)
+            self.get_logger().error("Error loading path file: %s" % (e,))
             return None
     def calculate_path_properties(self):
         s_coords = [0.0]
@@ -224,8 +235,18 @@ class FrenetPlannerEnhanced:
         self.desired_velocity = msg.linear.x
 
 if __name__ == '__main__':
+    rclpy.init()
+    node = None
     try:
-        FrenetPlannerEnhanced()
-        rospy.spin()
-    except rospy.ROSInterruptException:
+        node = FrenetPlannerEnhanced()
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    finally:
+        try:
+            if node is not None:
+                node.shutdown_hook()
+        finally:
+            if node is not None:
+                node.destroy_node()
+            rclpy.try_shutdown()

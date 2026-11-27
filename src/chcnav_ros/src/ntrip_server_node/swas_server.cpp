@@ -1,4 +1,5 @@
 #include "swas_server.hpp"
+#include <rclcpp/rclcpp.hpp>
 
 #ifndef SWAS_TRY_TIME
 #define SWAS_TRY_TIME 20
@@ -27,7 +28,11 @@ swas_int32_t swas_server::connect(swas_void_t)
     // init sdk
     swas_int32_t ret = swas_sdk_init(&this->sdk_config);
     if (ret < 0)
+    {
         DEMO_LOG("sdk init failed\r\n");
+        return SWAS_SDK_NOT_READY;
+    }
+    sdk_initialized = true;
 
 #if SWAS_DEBUG == 1
     swas_debug_set_debug_mask(SWAS_DEBUG_OPENE);
@@ -59,7 +64,7 @@ swas_int32_t swas_server::connect(swas_void_t)
         usleep(1000 * 1000);
         DEMO_LOG("waiting for calibration coordinate or authentication socket connect result\r\n");
 
-    } while (try_time-- > 0);
+    } while (rclcpp::ok() && try_time-- > 0);
 
     if (stat == false)
     {
@@ -93,7 +98,7 @@ swas_int32_t swas_server::connect(swas_void_t)
             usleep(1000 * 1000);
             DEMO_LOG("waiting for calibration coordinate result and wait authentication socket connect result\r\n");
 
-        } while (try_time-- > 0);
+        } while (rclcpp::ok() && try_time-- > 0);
 
         if (stat == false)
         {
@@ -125,7 +130,7 @@ swas_int32_t swas_server::connect(swas_void_t)
         usleep(1000 * 1000);
         DEMO_LOG("waiting for authentication result\r\n");
 
-    } while (try_time-- > 0);
+    } while (rclcpp::ok() && try_time-- > 0);
 
     if (stat == false)
     {

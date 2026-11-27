@@ -22,7 +22,7 @@ class udp_common : public hc__device_connector
 private:
     int status = -1;              // 连接状态。 -1 未连接，1 已连接
     int port;                     // 端口号
-    int socketfd;                 // socket fd
+    int socketfd = -1;            // socket fd
     struct sockaddr_in sock_addr; // ip信息结构体
 
 public:
@@ -42,9 +42,13 @@ public:
 
         // 建立套接字
         this->socketfd = socket(AF_INET, SOCK_DGRAM, 0);
-        if (bind(this->socketfd, (struct sockaddr *)&this->sock_addr, sizeof(this->sock_addr)) == -1)
+        if (this->socketfd < 0)
+            return -1;
+        const timeval timeout{0, 100000};
+        if (setsockopt(this->socketfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0 ||
+            bind(this->socketfd, (struct sockaddr *)&this->sock_addr, sizeof(this->sock_addr)) < 0)
         {
-            this->status = -1;
+            this->disconnect();
             return -1;
         }
         else
@@ -56,12 +60,15 @@ public:
 
     int write(char *data, unsigned int len)
     {
-        while (this->status != 1)
+        while (rclcpp::ok() && this->status != 1)
         {
             fprintf(stderr, "udp socket not created! recreate now\n");
             this->connect();
             sleep(1);
         }
+
+        if (!rclcpp::ok())
+            return -1;
 
         int write_bytes = sendto(this->socketfd, data, len, 0, (struct sockaddr *)(&this->sock_addr), sizeof(this->sock_addr));
         if (write_bytes == -1)
@@ -76,27 +83,24 @@ public:
 
     int read(char *data, unsigned int maxsize)
     {
-        while (this->status != 1)
+        while (rclcpp::ok() && this->status != 1)
         {
             fprintf(stderr, "udp socket not created! recreate now\n");
             this->connect();
             sleep(1);
         }
 
+        if (!rclcpp::ok())
+            return -1;
+
         socklen_t len = sizeof(this->sock_addr);
         int read_bytes = recvfrom(this->socketfd, data, maxsize, 0, (struct sockaddr *)(&this->sock_addr), &len);
-        if (read_bytes <= 0)
+        if (read_bytes < 0)
         {
-            if (errno == EWOULDBLOCK) // nothing sended by client sock
-            {
-                errno = 0;
-            }
-            else
-            {
-                printf("socker [%d] read failed\n", this->socketfd);
-                this->disconnect();
-                return -1;
-            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+                return 0;
+            printf("socket [%d] read failed\n", this->socketfd);
+            this->disconnect();
         }
 
         return read_bytes;
@@ -104,7 +108,9 @@ public:
 
     int disconnect(void)
     {
-        close(socketfd);
+        if (socketfd >= 0)
+            close(socketfd);
+        socketfd = -1;
         this->status = -1;
 
         return 0;

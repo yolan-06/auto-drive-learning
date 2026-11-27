@@ -1,17 +1,19 @@
+#include <pure_pursuit/waypoint_csv.h>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <pure_pursuit/Stanley_core.h>
 #include <vector>
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include<visualization_msgs/Marker.h>
+#include<visualization_msgs/msg/marker.hpp>
 #include <cmath>
-#include <geometry_msgs/Quaternion.h>
+#include <geometry_msgs/msg/quaternion.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/convert.h>
 #include <tf2/LinearMath/Matrix3x3.h>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
-#include <visualization_msgs/MarkerArray.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 
 namespace
 {
@@ -24,8 +26,8 @@ namespace
 namespace waypoint_follower
 {
     // Constructor
-    StanleyNode::StanleyNode()//定义纯跟踪节点类的构造函数的具体实现
-        : private_nh_("~")//给各成员变量赋初始值
+    StanleyNode::StanleyNode(const std::string & node_name)//定义纯跟踪节点类的构造函数的具体实现
+        : rclcpp::Node(node_name)//给各成员变量赋初始值
         , stan_()
         , LOOP_RATE_(30)
         , is_waypoint_set_(false)
@@ -56,124 +58,71 @@ namespace waypoint_follower
     void StanleyNode::initForROS()//初始化ROS函数的具体实现
     {
         // ros parameter settings
-        private_nh_.param("velocity_source", velocity_source_, 0);//对纯跟踪算法的一些配置参数进行赋值
-        private_nh_.param("is_linear_interpolation", is_linear_interpolation_, true);
-        private_nh_.param(
-            "publishes_for_steering_robot", publishes_for_steering_robot_, false);
-        private_nh_.param(
-            "add_virtual_end_waypoints", add_virtual_end_waypoints_, false);
-        // private_nh_.param("const_lookahead_distance", const_lookahead_distance_, 4.0);
-        private_nh_.param("const_velocity", const_velocity_, 5.0);
-        private_nh_.param("k_stanley", k, 3.0);
-        // private_nh_.param("lookahead_ratio", lookahead_distance_ratio_, 2.0);
+        velocity_source_ = declare_parameter("velocity_source", 0);//对纯跟踪算法的一些配置参数进行赋值
+        is_linear_interpolation_ = declare_parameter("is_linear_interpolation", true);
+        publishes_for_steering_robot_ = declare_parameter("publishes_for_steering_robot", false);
+        add_virtual_end_waypoints_ = declare_parameter("add_virtual_end_waypoints", false);
+        // const_lookahead_distance_ = declare_parameter("const_lookahead_distance", 4.0);
+        const_velocity_ = declare_parameter("const_velocity", 5.0);
+        k = declare_parameter("k_stanley", 3.0);
+        // lookahead_distance_ratio_ = declare_parameter("lookahead_ratio", 2.0);
         // private_nh_.param(
         //     "minimum_lookahead_distance", minimum_lookahead_distance_, 6.0);
-        nh_.param("wheel_base", wheel_base_, 2.7);
+        wheel_base_ = declare_parameter("wheel_base", 2.7);
 
         // setup subscriber设置订阅者
         // sub1_ = nh_.subscribe("final_waypoints", 10,
         //     &StanleyNode::callbackFromWayPoints, this);
-        sub2_ = nh_.subscribe("gnss_pose", 10,
-            &StanleyNode::callbackFromCurrentPose, this);
+        sub2_ = create_subscription<geometry_msgs::msg::PoseStamped>(
+            "gnss_pose", rclcpp::SensorDataQoS(),
+            [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) {
+                callbackFromCurrentPose(msg);
+            });
         // sub3_ = nh_.subscribe("config/waypoint_follower", 10,
         //     &StanleyNode::callbackFromConfig, this);
         // sub4_ = nh_.subscribe("gnss_velocity", 10,
         //     &StanleyNode::callbackFromCurrentVelocity, this);
 
         // setup publisher设置发布者
-        pub1_ = nh_.advertise<geometry_msgs::TwistStamped>("twist_raw", 10);
-        // pub2_ = nh_.advertise<autoware_msgs::ControlCommandStamped>("ctrl_raw", 10);
-        pub11_ = nh_.advertise<visualization_msgs::Marker>("next_waypoint_mark", 0);
-        pub12_ = nh_.advertise<visualization_msgs::Marker>("next_target_mark", 0);
-        pub13_ = nh_.advertise<visualization_msgs::Marker>("search_circle_mark", 0);
+        pub1_ = create_publisher<geometry_msgs::msg::TwistStamped>("twist_raw", 10);
+        // pub2_ = create_publisher<autoware_msgs::ControlCommandStamped>("ctrl_raw", 10);
+        pub11_ = create_publisher<visualization_msgs::msg::Marker>("next_waypoint_mark", 10);
+        pub12_ = create_publisher<visualization_msgs::msg::Marker>("next_target_mark", 10);
+        pub13_ = create_publisher<visualization_msgs::msg::Marker>("search_circle_mark", 10);
         // debug tool
-        pub14_ = nh_.advertise<visualization_msgs::Marker>("line_point_mark", 0);
+        pub14_ = create_publisher<visualization_msgs::msg::Marker>("line_point_mark", 10);
         pub15_ =
-            nh_.advertise<visualization_msgs::Marker>("trajectory_circle_mark", 0);
-        // pub16_ = nh_.advertise<std_msgs::Float32>("angular_gravity", 0);
-        // pub17_ = nh_.advertise<std_msgs::Float32>("deviation_of_current_position", 0);
+            create_publisher<visualization_msgs::msg::Marker>("trajectory_circle_mark", 10);
+        // pub16_ = create_publisher<std_msgs::msg::Float32>("angular_gravity", 10);
+        // pub17_ = create_publisher<std_msgs::msg::Float32>("deviation_of_current_position", 10);
         pub18_ =
-            nh_.advertise<visualization_msgs::Marker>("expanded_waypoints_mark", 0);
-        pub19_ = nh_.advertise<visualization_msgs::Marker>("all_waypoints_mark", 0);
-        // // pub7_ = nh.advertise<std_msgs::Bool>("wf_stat", 0);
+            create_publisher<visualization_msgs::msg::Marker>("expanded_waypoints_mark", 10);
+        pub19_ = create_publisher<visualization_msgs::msg::Marker>("all_waypoints_mark", 10);
+        // // pub7_ = nh.advertise<std_msgs::msg::Bool>("wf_stat", 0);
     }
 
     void StanleyNode::run()
     {
-        static bool is_waypoints_ready = false;
-        // std::cout << "11111111111111" << std::endl;
-        if (!is_waypoints_ready)
-        {
-            // std::cout << "11111111111111" << std::endl;
-            std::ifstream file("/home/nvidia/catkin_gps/src/pure_pursuit/src/global_path_with_velocity.csv", std::ios::in);
-            // std::cout << "**************" << std::endl;
-            std::string line;
-            getline(file, line); // 读取第一行数据名称
-            std::vector<std::string> headers; // 存储数据名称
-            std::stringstream ss(line);
-            std::string header;
-            // std::cout << "&&&&&&&&&&&&****" << std::endl;
-            while (getline(ss, header, ',')) {
-                headers.push_back(header);
-                // std::cout << "&&&&&&&&&&&&" << std::endl;
-            }
-            // std::cout << "22222222222222" << std::endl;
-            // 2. 逐行读取数据
-            std::vector<std::vector<std::string>> data; // 存储所有数据
-            while (getline(file, line)) { // 循环读取除第一行外的所有行
-                std::vector<std::string> row; // 存储单行数据
-                std::stringstream ss(line);
-                std::string field;
-                while (getline(ss, field, ',')) { // 将逐个字段读取并存储到 row 中
-                row.push_back(field);
-                // std::cout << row.size() << std::endl;
-                }
-                data.push_back(row); // 将一行数据存储到 data 中
-            }
-            // std::cout << data.size() << std::endl;
-            // std::cout << "3333333333333" << std::endl;
-            for (int i = 0; i < data.size(); i++) { // 循环遍历所有行
-                geometry_msgs::Pose waypoint;
-                waypoint.position.x = std::stod(data[i][0]);
-                waypoint.position.y = std::stod(data[i][1]);
-                waypoint.position.z = std::stod(data[i][2]);
-                tf2::Quaternion quat;
-                quat.setRPY(0, 0, std::stod(data[i][3]));
-                geometry_msgs::Quaternion quat_msg;
-                tf2::convert(quat, quat_msg);
-                // cout << endl;
-                waypoint.orientation = quat_msg;
-                waypoints.push_back(waypoint);
-                // std::cout << "11111111111111" << std::endl;
+        const auto path = declare_parameter(
+            "waypoints_file", ament_index_cpp::get_package_share_directory("pure_pursuit")
+                + "/paths/global_path_with_velocity.csv");
+        loadWaypointCsv(path, waypoints, waypoint_velocities_);
+        stan_.setwatpoints(waypoints);
 
-                // 读取速度并存储
-                double velocity = std::stod(data[i][4]);
-                velocity = kmph2mps(velocity);
-                waypoint_velocities_.push_back(velocity);
-            }
-            // for (int i = 0; i < waypoints.size(); i++)
-            // {
-            //     std::cout << waypoints[i].position.x << "---" << waypoints[i].position.y << "---" << waypoints[i].position.z << std::endl;
-            // }
-            // std::cout << waypoints.size() << std::endl;
-
-            stan_.setwatpoints(waypoints);
-            is_waypoints_ready = true;
-        }
-        ros::Rate loop_rate(LOOP_RATE_);
-        // is_pose_set_ = true;
-        while (ros::ok())
+        rclcpp::Rate loop_rate(LOOP_RATE_);
+        rclcpp::executors::SingleThreadedExecutor executor;
+        executor.add_node(get_node_base_interface());
+        while (rclcpp::ok())
         {
-            ros::spinOnce();
-            if (!is_pose_set_ || !is_waypoints_ready)//如果位置、路径点和速度三者中的任一变量没有设置则向终端发布警示信息
+            executor.spin_some();
+            if (!is_pose_set_)//如果位置、路径点和速度三者中的任一变量没有设置则向终端发布警示信息
             {
-                ROS_WARN("Necessary topics are not subscribed yet ... ");//警示信息：必要话题至今任未订阅
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Waiting for gnss_pose");
                 // std::cout << "waypoints.size()" << std::endl;
                 // for (int i = 0; i < waypoints.size(); i++)
                 // {
                 //     std::cout << waypoints[i].position.x << "---" << waypoints[i].position.y << "---" << waypoints[i].position.z << std::endl;
                 // }
-                // ROS_WARN(" ... ");//警示信息：必要话题至今任未订阅
                 loop_rate.sleep();
                 continue;//跳出单次循环，忽略后面程序，直接进入下一次循环
             }
@@ -199,11 +148,13 @@ namespace waypoint_follower
             double kappa = 0;//初始化曲率
             bool can_get_curvature = stan_.stanleyControl(&kappa);//判断是否可以正常获取曲率
             publishTwistStamped(can_get_curvature, kappa, target_velocity);//重点：调用发布速度指令函数
-            pub11_.publish(displayNextWaypoint(stan_.getPoseOfNextWaypoint()));//调用发布下一个路径点可视化函数
+            if (can_get_curvature) {
+                pub11_->publish(displayNextWaypoint(stan_.getPoseOfNextWaypoint()));
+            }
             // pub13_.publish(displaySearchRadius(
             // stan_.getCurrentPose().position, stan_.getLookaheadDistance()));//调用发布搜索半径可视化函数
             // pub12_.publish(displayNextTarget(stan_.getPoseOfNextTarget()));//调用发布下一目标点可视化函数
-            pub15_.publish(displayTrajectoryCircle(
+            pub15_->publish(displayTrajectoryCircle(
                 waypoint_follower::generateTrajectoryCircle(
                 kappa, stan_.getCurrentPose())));//调用发布轨迹圆可视化函数
             // if (add_virtual_end_waypoints_)//如果选择添加虚拟最终路径点
@@ -211,7 +162,7 @@ namespace waypoint_follower
             // pub18_.publish(
             //     displayExpandWaypoints(stan_.getCurrentWaypoints(), expand_size_));//则调用发布扩展路径点可视化函数
             // }
-            pub19_.publish(displayallWaypoints(waypoints));
+            pub19_->publish(displayallWaypoints(waypoints));
             is_pose_set_ = false;
             is_velocity_set_ = false;
             //完成上述所有操作后将位姿、速度、路径点标志位置于false
@@ -244,7 +195,7 @@ namespace waypoint_follower
     }
 
     void StanleyNode::callbackFromCurrentPose(//定义订阅整车当前位姿的回调函数具体实现方式
-    const geometry_msgs::PoseStampedConstPtr& msg)
+    const geometry_msgs::msg::PoseStamped::ConstSharedPtr& msg)
     {
         stan_.setCurrentPose(msg);
         is_pose_set_ = true;
@@ -253,8 +204,8 @@ namespace waypoint_follower
     void StanleyNode::publishTwistStamped(//发布速度指令函数
     const bool& can_get_curvature, const double& kappa, const double& target_velocity) const
     {
-        geometry_msgs::TwistStamped ts;
-        ts.header.stamp = ros::Time::now();
+        geometry_msgs::msg::TwistStamped ts;
+        ts.header.stamp = now();
         cout << kappa << endl;
         ts.twist.linear.x = can_get_curvature ? target_velocity : 0;//判断能否获得曲率，若能则计算命令速度，若不能则将速度置为0
         ts.twist.angular.z = can_get_curvature ? kappa * ts.twist.linear.x : 0;//判断能否获得曲率，若能则计算角速度，若不能则将角速度置为0
@@ -265,7 +216,7 @@ namespace waypoint_follower
             ts.twist.linear.x = 0;
             ts.twist.angular.z = 0;
         }
-        pub1_.publish(ts);//调用发布函数，将速度指令发布出去
+        pub1_->publish(ts);//调用发布函数，将速度指令发布出去
     }
 
 

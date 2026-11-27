@@ -1,68 +1,22 @@
-cmake_minimum_required(VERSION 3.0.2)
+cmake_minimum_required(VERSION 3.8)
 project(mpc_tracker)
 
-# C++14
-add_compile_options(-std=c++14)
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(OsqpEigen CONFIG REQUIRED)
+set(dependencies ament_index_cpp geometry_msgs nav_msgs rclcpp tf2 tf2_geometry_msgs visualization_msgs)
+foreach(dependency IN LISTS dependencies)
+  find_package(${dependency} REQUIRED)
+endforeach()
 
-# -------------------------- 手动指定路径 --------------------------
-set(OSQP_INCLUDE_DIR "/usr/local/include/osqp")
-set(OSQP_LIBRARY "/usr/local/lib/libosqp.so")
+add_executable(mpc_tracker_node src/mpc_node.cpp src/mpc_core.cpp src/mpc.cpp src/mpc_viz.cpp)
+target_compile_features(mpc_tracker_node PRIVATE cxx_std_17)
+target_include_directories(mpc_tracker_node PRIVATE include)
+target_link_libraries(mpc_tracker_node Eigen3::Eigen OsqpEigen::OsqpEigen)
+ament_target_dependencies(mpc_tracker_node ${dependencies})
+set_target_properties(mpc_tracker_node PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
 
-set(OSQPEIGEN_INCLUDE_DIR "/usr/local/include/OsqpEigen")
-set(OSQPEIGEN_LIBRARY "/usr/local/lib/libOsqpEigen.so")
-
-# 验证路径存在
-if(NOT EXISTS ${OSQP_LIBRARY})
-  message(FATAL_ERROR "osqp library not found at ${OSQP_LIBRARY}")
-endif()
-if(NOT EXISTS ${OSQPEIGEN_LIBRARY})
-  message(FATAL_ERROR "OsqpEigen library not found at ${OSQPEIGEN_LIBRARY}")
-endif()
-
-
-# -------------------------- catkin --------------------------
-find_package(catkin REQUIRED COMPONENTS
-  geometry_msgs
-  nav_msgs
-  roscpp
-  tf2
-  tf2_geometry_msgs
-  visualization_msgs
-)
-
-# -------------------------- catkin 导出 --------------------------
-catkin_package(
-  INCLUDE_DIRS include
-  CATKIN_DEPENDS geometry_msgs nav_msgs roscpp tf2 tf2_geometry_msgs visualization_msgs
-)
-
-# -------------------------- 构建 --------------------------
-include_directories(
-  include
-  ${catkin_INCLUDE_DIRS}
-  /usr/local/include 
-  ${OSQP_INCLUDE_DIR}
-  ${OSQPEIGEN_INCLUDE_DIR}
-)
-
-link_directories(/usr/local/lib)
-
-add_executable(${PROJECT_NAME}_node
-  src/mpc_node.cpp
-  src/mpc_core.cpp
-  src/mpc.cpp
-  src/mpc_viz.cpp
-)
-
-target_link_libraries(${PROJECT_NAME}_node
-  ${catkin_LIBRARIES}
-  ${OSQP_LIBRARY}
-  ${OSQPEIGEN_LIBRARY}
-)
-
-# -------------------------- 安装 --------------------------
-install(TARGETS ${PROJECT_NAME}_node
-  RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
-
-install(DIRECTORY launch config
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+install(TARGETS mpc_tracker_node DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config FILES_MATCHING PATTERN "*.csv")
+install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch FILES_MATCHING PATTERN "*.launch.xml")
+ament_package()

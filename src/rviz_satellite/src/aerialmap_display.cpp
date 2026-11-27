@@ -12,27 +12,30 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License. */
 
-#include <OGRE/OgreManualObject.h>
-#include <OGRE/OgreMaterialManager.h>
-#include <OGRE/OgreSceneManager.h>
-#include <OGRE/OgreSceneNode.h>
-#include <OGRE/OgreTextureManager.h>
-#include <OGRE/OgreTechnique.h>
+#include <OgreManualObject.h>
+#include <OgreMaterialManager.h>
+#include <OgreSceneManager.h>
+#include <OgreSceneNode.h>
+#include <OgreTextureManager.h>
+#include <OgreTechnique.h>
 
 #include <GeographicLib/UTMUPS.hpp>
 
-#include "rviz/display_context.h"
-#include "rviz/frame_manager.h"
-#include "rviz/properties/enum_property.h"
-#include "rviz/properties/float_property.h"
-#include "rviz/properties/int_property.h"
-#include "rviz/properties/property.h"
-#include "rviz/properties/ros_topic_property.h"
-#include "rviz/properties/string_property.h"
-#include "rviz/properties/tf_frame_property.h"
+#include "rviz_common/display_context.hpp"
+#include "rviz_common/ros_integration/ros_node_abstraction_iface.hpp"
+#include <thread>
+#include "rviz_common/frame_manager_iface.hpp"
+#include "rviz_common/properties/enum_property.hpp"
+#include "rviz_common/properties/float_property.hpp"
+#include "rviz_common/properties/int_property.hpp"
+#include "rviz_common/properties/property.hpp"
+#include "rviz_common/properties/ros_topic_property.hpp"
+#include "rviz_common/properties/string_property.hpp"
+#include "rviz_common/properties/status_property.hpp"
+#include "rviz_common/properties/tf_frame_property.hpp"
 
 #include <tf2/LinearMath/Vector3.h>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 #include "aerialmap_display.h"
 #include "mercator.h"
@@ -44,6 +47,7 @@ limitations under the License. */
 
 namespace rviz
 {
+using rviz_common::properties::StatusProperty;
 /**
  * @file
  * The sequence of events is rather complex due to the asynchronous nature of the tile texture updates, and the
@@ -62,13 +66,13 @@ std::unordered_map<MapTransformType, QString> mapTransformTypeStrings =
   {MapTransformType::VIA_UTM_FRAME, "Explicit UTM Frame"},
 };
 
-AerialMapDisplay::AerialMapDisplay() : Display()
+AerialMapDisplay::AerialMapDisplay() : rviz_common::Display()
 {
   center_tile_pose_.pose.orientation.w = 1;
 
   topic_property_ =
-      new RosTopicProperty("Topic", "", QString::fromStdString(ros::message_traits::datatype<sensor_msgs::NavSatFix>()),
-                           "sensor_msgs::NavSatFix topic to subscribe to.", this, SLOT(updateTopic()));
+      new RosTopicProperty("Topic", "", "sensor_msgs/msg/NavSatFix",
+                           "sensor_msgs::msg::NavSatFix topic to subscribe to.", this, SLOT(updateTopic()));
 
   map_transform_type_property_ =
       new EnumProperty("Map transform type", mapTransformTypeStrings[MapTransformType::VIA_MAP_FRAME],
@@ -152,9 +156,8 @@ AerialMapDisplay::AerialMapDisplay() : Display()
   z_offset_property_->setShouldBeSaved(true);
   z_offset_ = z_offset_property_->getValue().toFloat();
   
-  tf_reference_update_duration_ = {1, 0};
-  tf_reference_update_timer_ = threaded_nh_.createTimer(
-      tf_reference_update_duration_, &AerialMapDisplay::tfReferencePeriodicUpdate, this);
+  connect(&tf_reference_update_timer_, &QTimer::timeout,
+          this, &AerialMapDisplay::tfReferencePeriodicUpdate);
 }
 
 AerialMapDisplay::~AerialMapDisplay()
@@ -165,7 +168,10 @@ AerialMapDisplay::~AerialMapDisplay()
 
 void AerialMapDisplay::onInitialize()
 {
-  tf_buffer_ = context_->getFrameManager()->getTF2BufferPtr();
+  tf_buffer_ = context_->getFrameManager()->getTransformer();
+  ros_node_ = context_->getRosNodeAbstraction().lock()->get_raw_node();
+  topic_property_->initialize(context_->getRosNodeAbstraction());
+  tf_reference_update_timer_.start(1000);
   map_frame_property_->setFrameManager(context_->getFrameManager());
   utm_frame_property_->setFrameManager(context_->getFrameManager());
   xy_reference_property_->setFrameManager(context_->getFrameManager());
@@ -196,13 +202,15 @@ void AerialMapDisplay::subscribe()
   {
     try
     {
-      ROS_INFO("Subscribing to %s", topic_property_->getTopicStd().c_str());
+      RCLCPP_INFO(rclcpp::get_logger("rviz_satellite"), "Subscribing to %s", topic_property_->getTopicStd().c_str());
       navsat_fix_sub_ =
-          update_nh_.subscribe(topic_property_->getTopicStd(), 1, &AerialMapDisplay::navFixCallback, this);
+          ros_node_->create_subscription<sensor_msgs::msg::NavSatFix>(
+              topic_property_->getTopicStd(), rclcpp::SensorDataQoS(),
+              [this](sensor_msgs::msg::NavSatFix::ConstSharedPtr msg) { navFixCallback(msg); });
 
       setStatus(StatusProperty::Ok, "Topic", "OK");
     }
-    catch (ros::Exception& e)
+    catch (std::exception const& e)
     {
       setStatus(StatusProperty::Error, "Topic", QString("Error subscribing: ") + e.what());
     }
@@ -211,7 +219,7 @@ void AerialMapDisplay::subscribe()
 
 void AerialMapDisplay::unsubscribe()
 {
-  navsat_fix_sub_.shutdown();
+  navsat_fix_sub_.reset();
 }
 
 void AerialMapDisplay::updateAlpha()
@@ -285,12 +293,12 @@ void AerialMapDisplay::updateTileUrl()
   // Check for valid url: https://stackoverflow.com/a/38608262
   if (!std::regex_match(tile_url, std::regex(R"(^(https?:\/\/).*)")))
   {
-    ROS_ERROR("Invalid Object URI: %s", tile_url.c_str());
+    RCLCPP_ERROR(rclcpp::get_logger("rviz_satellite"), "Invalid Object URI: %s", tile_url.c_str());
     // Still setting the url since keeping the old is probably unexpected
   }
   else if (!std::regex_match(tile_url, std::regex(R"(.*\{([xyz]|lat|lon)\}.*)")))
   {
-    ROS_ERROR("No coordinates ({lat}, {lon} or {x}, {y}, {z}) found in URI: %s", tile_url.c_str());
+    RCLCPP_ERROR(rclcpp::get_logger("rviz_satellite"), "No coordinates ({lat}, {lon} or {x}, {y}, {z}) found in URI: %s", tile_url.c_str());
   }
 
   tile_url_ = tile_url;
@@ -527,7 +535,7 @@ void AerialMapDisplay::updateXYReference()
       xy_reference_property_->show();
       if (xy_reference_type_ == PositionReferenceType::TF_FRAME && xy_reference_frame_ == utm_frame_)
       {
-        ROS_WARN_THROTTLE(2.0, "Setting UTM frame '%s' as XY reference is invalid, as the computed easting and "
+        RCLCPP_WARN_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "Setting UTM frame '%s' as XY reference is invalid, as the computed easting and "
                                "northing of zero is out of bounds. Select a different frame.", utm_frame_.c_str());
       }
       break;
@@ -675,17 +683,17 @@ void AerialMapDisplay::update(float, float)
   transformMapTileToFixedFrame();
 }
 
-void AerialMapDisplay::navFixCallback(sensor_msgs::NavSatFixConstPtr const& msg)
+void AerialMapDisplay::navFixCallback(sensor_msgs::msg::NavSatFix::ConstSharedPtr const& msg)
 {
   // reset the periodic update timer as we got an update right now
-  tf_reference_update_timer_.setPeriod(tf_reference_update_duration_);
+  tf_reference_update_timer_.start(1000);
 
   updateCenterTile(msg);
 
   setStatus(StatusProperty::Ok, "Message", "NavSatFix message received");
 }
 
-bool AerialMapDisplay::updateCenterTile(sensor_msgs::NavSatFixConstPtr const& msg)
+bool AerialMapDisplay::updateCenterTile(sensor_msgs::msg::NavSatFix::ConstSharedPtr const& msg)
 {
   if (!isEnabled())
   {
@@ -704,8 +712,8 @@ bool AerialMapDisplay::updateCenterTile(sensor_msgs::NavSatFixConstPtr const& ms
     case PositionReferenceType::TF_FRAME: {
       try
       {
-        auto const tf_reference_utm = tf_buffer_->lookupTransform(utm_frame_, xy_reference_frame_, ros::Time(0));
-        setStatus(::rviz::StatusProperty::Ok, "XY Reference Transform", "Transform OK.");
+        auto const tf_reference_utm = tf_buffer_->lookupTransform(utm_frame_, xy_reference_frame_, tf2::TimePointZero);
+        setStatus(rviz_common::properties::StatusProperty::Ok, "XY Reference Transform", "Transform OK.");
 
         try
         {
@@ -717,26 +725,26 @@ bool AerialMapDisplay::updateCenterTile(sensor_msgs::NavSatFixConstPtr const& ms
             double e, n;
             GeographicLib::UTMUPS::Forward(msg->latitude, msg->longitude, zone, northp, e, n, utm_zone_);
             utm_zone_property_->setValue(zone);
-            ROS_INFO("UTM zone has been automatically determined from NavSatFix message to %s.",
+            RCLCPP_INFO(rclcpp::get_logger("rviz_satellite"), "UTM zone has been automatically determined from NavSatFix message to %s.",
                      GeographicLib::UTMUPS::EncodeZone(zone, northp).c_str());
           }
 
           const auto& utm_coords = tf_reference_utm.transform.translation;
           GeographicLib::UTMUPS::Reverse(utm_zone_, msg->latitude >= 0, utm_coords.x, utm_coords.y, reference_wgs.lat,
                                          reference_wgs.lon, true);
-          setStatus(::rviz::StatusProperty::Ok, "XY reference UTM conversion", "UTM conversion OK.");
+          setStatus(rviz_common::properties::StatusProperty::Ok, "XY reference UTM conversion", "UTM conversion OK.");
         }
         catch (GeographicLib::GeographicErr& err)
         {
-          setStatus(::rviz::StatusProperty::Error, "XY reference UTM conversion", QString::fromStdString(err.what()));
-          ROS_ERROR_THROTTLE(2.0, "%s", err.what());
+          setStatus(rviz_common::properties::StatusProperty::Error, "XY reference UTM conversion", QString::fromStdString(err.what()));
+          RCLCPP_ERROR_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "%s", err.what());
           return false;
         }
       }
       catch (tf2::TransformException const& ex)
       {
-        setStatus(::rviz::StatusProperty::Error, "XY Reference Transform", QString::fromStdString(ex.what()));
-        ROS_ERROR_THROTTLE(2.0, "%s", ex.what());
+        setStatus(rviz_common::properties::StatusProperty::Error, "XY Reference Transform", QString::fromStdString(ex.what()));
+        RCLCPP_ERROR_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "%s", ex.what());
         return false;
       }
       break;
@@ -755,7 +763,7 @@ bool AerialMapDisplay::updateCenterTile(sensor_msgs::NavSatFixConstPtr const& ms
     return false;
   }
 
-  ROS_DEBUG_NAMED("rviz_satellite", "Updating center tile to (%i, %i)", tile_coordinates.x, tile_coordinates.y);
+  RCLCPP_DEBUG(rclcpp::get_logger("rviz_satellite"), "Updating center tile to (%i, %i)", tile_coordinates.x, tile_coordinates.y);
 
   center_tile_ = new_center_tile_id;
   ref_coords_ = reference_wgs;
@@ -787,7 +795,7 @@ void AerialMapDisplay::requestTileTextures()
 
   try
   {
-    ROS_DEBUG_NAMED("rviz_satellite", "Requesting new tile images from the server");
+    RCLCPP_DEBUG(rclcpp::get_logger("rviz_satellite"), "Requesting new tile images from the server");
     tile_cache_.request({ *center_tile_, blocks_ });
     triggerSceneAssembly();
   }
@@ -819,7 +827,7 @@ void AerialMapDisplay::checkRequestErrorRate()
 
 void AerialMapDisplay::triggerSceneAssembly()
 {
-  ROS_DEBUG_NAMED("rviz_satellite", "Starting to repaint all tiles");
+  RCLCPP_DEBUG(rclcpp::get_logger("rviz_satellite"), "Starting to repaint all tiles");
   dirty_ = true;
 }
 
@@ -836,7 +844,7 @@ void AerialMapDisplay::assembleScene()
 
   if (objects_.empty())
   {
-    ROS_ERROR_THROTTLE_NAMED(5, "rviz_satellite", "No objects to draw on, call createTileObjects() first!");
+    RCLCPP_ERROR_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 5000, "No objects to draw on, call createTileObjects() first!");
     return;
   }
 
@@ -967,7 +975,7 @@ void AerialMapDisplay::assembleScene()
   }
   else
   {
-    ROS_DEBUG_NAMED("rviz_satellite", "Finished assembling all tiles");
+    RCLCPP_DEBUG(rclcpp::get_logger("rviz_satellite"), "Finished assembling all tiles");
   }
 
   tile_cache_.purge({ *center_tile_, blocks_ });
@@ -992,7 +1000,7 @@ void AerialMapDisplay::transformTileToMapFrame()
 {
   if (!ref_fix_ or !center_tile_)
   {
-    ROS_FATAL_THROTTLE_NAMED(2, "rviz_satellite", "ref_fix_ not set, can't create transforms");
+    RCLCPP_FATAL_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "ref_fix_ not set, can't create transforms");
     return;
   }
 
@@ -1014,7 +1022,7 @@ void AerialMapDisplay::transformTileToMapFrame()
     // Use a real TfBuffer for looking up this transform. The FrameManager only supplies transform to/from the
     // currently selected RViz fixed-frame, which is of no help here.
     auto const tf_navsat_map =
-        tf_buffer_->lookupTransform(map_frame_, ref_fix_->header.frame_id, ref_fix_->header.stamp);
+        tf_buffer_->lookupTransform(map_frame_, ref_fix_->header.frame_id, tf2::TimePoint(std::chrono::nanoseconds(rclcpp::Time(ref_fix_->header.stamp).nanoseconds())));
     tf2::fromMsg(tf_navsat_map.transform.translation, t_navsat_map);
   }
   catch (tf2::TransformException const& ex)
@@ -1023,9 +1031,9 @@ void AerialMapDisplay::transformTileToMapFrame()
     // ROS time and the waiting can freeze when ROS time is paused; this freeze would then freeze the whole Rviz UI
     try
     {
-      ros::WallDuration(0.01).sleep();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
       auto const tf_navsat_map =
-          tf_buffer_->lookupTransform(map_frame_, ref_fix_->header.frame_id, ref_fix_->header.stamp);
+          tf_buffer_->lookupTransform(map_frame_, ref_fix_->header.frame_id, tf2::TimePoint(std::chrono::nanoseconds(rclcpp::Time(ref_fix_->header.stamp).nanoseconds())));
       tf2::fromMsg(tf_navsat_map.transform.translation, t_navsat_map);
     }
     catch (tf2::TransformException const& ex)
@@ -1048,7 +1056,7 @@ void AerialMapDisplay::transformTileToMapFrame()
   auto const center_tile_offset_y = 1 - (ref_fix_tile_coords.y - std::floor(ref_fix_tile_coords.y));
 
   double const tile_w_h_m = getTileWH(ref_coords_->lat, zoom_);
-  ROS_DEBUG_NAMED("rviz_satellite", "Tile resolution is %.1fm", tile_w_h_m);
+  RCLCPP_DEBUG(rclcpp::get_logger("rviz_satellite"), "Tile resolution is %.1fm", tile_w_h_m);
 
   // translation of the center-tile w.r.t. the NavSatFix frame
   tf2::Vector3 t_centertile_navsat = { center_tile_offset_x * tile_w_h_m, center_tile_offset_y * tile_w_h_m, 0 };
@@ -1062,7 +1070,7 @@ void AerialMapDisplay::transformTileToUtmFrame()
 {
   if (!ref_fix_ or !center_tile_)
   {
-    ROS_FATAL_THROTTLE_NAMED(2, "rviz_satellite", "ref_fix_ not set, can't create transforms");
+    RCLCPP_FATAL_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "ref_fix_ not set, can't create transforms");
     return;
   }
   
@@ -1083,33 +1091,33 @@ void AerialMapDisplay::transformTileToUtmFrame()
   }
   catch (GeographicLib::GeographicErr& err)
   {
-    ROS_ERROR_THROTTLE(2.0, "Error transforming lat-lon to UTM: %s", err.what());
+    RCLCPP_ERROR_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "Error transforming lat-lon to UTM: %s", err.what());
     if (utm_zone_ != GeographicLib::UTMUPS::STANDARD)
     {
       try
       {
         GeographicLib::UTMUPS::Forward(tileWGS.lat, tileWGS.lon, utm_zone, northp, easting, northing,
                                        GeographicLib::UTMUPS::STANDARD);
-        ROS_INFO_THROTTLE(2.0, "Trying to autodetect UTM zone instead of using zone %i", utm_zone_);
+        RCLCPP_INFO_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "Trying to autodetect UTM zone instead of using zone %i", utm_zone_);
       }
       catch (GeographicLib::GeographicErr& err)
       {
-        setStatus(::rviz::StatusProperty::Error, "UTM", QString::fromStdString(err.what()));
+        setStatus(rviz_common::properties::StatusProperty::Error, "UTM", QString::fromStdString(err.what()));
         return;
       }
     }
     else
     {
-      setStatus(::rviz::StatusProperty::Error, "UTM", QString::fromStdString(err.what()));
+      setStatus(rviz_common::properties::StatusProperty::Error, "UTM", QString::fromStdString(err.what()));
       return;
     }
   }
   
-  setStatus(::rviz::StatusProperty::Ok, "UTM", "Conversion from lat/lon to UTM is OK.");
+  setStatus(rviz_common::properties::StatusProperty::Ok, "UTM", "Conversion from lat/lon to UTM is OK.");
 
   if (utm_zone != utm_zone_)
   {
-    ROS_INFO("UTM zone has been updated to %s.", GeographicLib::UTMUPS::EncodeZone(utm_zone, northp).c_str());
+    RCLCPP_INFO(rclcpp::get_logger("rviz_satellite"), "UTM zone has been updated to %s.", GeographicLib::UTMUPS::EncodeZone(utm_zone, northp).c_str());
     utm_zone_property_->setInt(utm_zone);
   }
 
@@ -1134,7 +1142,7 @@ void AerialMapDisplay::transformTileToUtmFrame()
         try
         {
           auto const tf_reference_utm =
-              tf_buffer_->lookupTransform(utm_frame_, z_reference_frame_, ros::Time(0));
+              tf_buffer_->lookupTransform(utm_frame_, z_reference_frame_, tf2::TimePointZero);
           center_tile_pose_.pose.position.z = tf_reference_utm.transform.translation.z;
           setStatus(StatusProperty::Ok, "Z Reference Transform", "Transform OK.");
         }
@@ -1147,7 +1155,7 @@ void AerialMapDisplay::transformTileToUtmFrame()
   }
 }
 
-void AerialMapDisplay::tfReferencePeriodicUpdate(const ros::TimerEvent&)
+void AerialMapDisplay::tfReferencePeriodicUpdate()
 {
   if (map_transform_type_ != MapTransformType::VIA_UTM_FRAME || xy_reference_type_ != PositionReferenceType::TF_FRAME)
   {
@@ -1162,8 +1170,8 @@ void AerialMapDisplay::tfReferencePeriodicUpdate(const ros::TimerEvent&)
   try
   {
     auto const tf_reference_utm =
-        tf_buffer_->lookupTransform(utm_frame_, xy_reference_frame_, ros::Time(0));
-    setStatus(::rviz::StatusProperty::Ok, "XY Reference Transform", "Transform OK.");
+        tf_buffer_->lookupTransform(utm_frame_, xy_reference_frame_, tf2::TimePointZero);
+    setStatus(rviz_common::properties::StatusProperty::Ok, "XY Reference Transform", "Transform OK.");
     
     try
     {
@@ -1171,11 +1179,11 @@ void AerialMapDisplay::tfReferencePeriodicUpdate(const ros::TimerEvent&)
       const auto& utm_coords = tf_reference_utm.transform.translation;
       GeographicLib::UTMUPS::Reverse(utm_zone_, ref_fix_->latitude >= 0, utm_coords.x, utm_coords.y, reference_wgs.lat,
                                      reference_wgs.lon, true);
-      setStatus(::rviz::StatusProperty::Ok, "XY reference UTM conversion", "UTM conversion OK.");
+      setStatus(rviz_common::properties::StatusProperty::Ok, "XY reference UTM conversion", "UTM conversion OK.");
 
-      auto new_fix = boost::make_shared<sensor_msgs::NavSatFix>();
+      auto new_fix = std::make_shared<sensor_msgs::msg::NavSatFix>();
       *new_fix = *ref_fix_;
-      new_fix->header.stamp = ros::Time::now();
+      new_fix->header.stamp = ros_node_->now();
       new_fix->latitude = reference_wgs.lat;
       new_fix->longitude = reference_wgs.lon;
       new_fix->altitude = utm_coords.z;
@@ -1190,15 +1198,15 @@ void AerialMapDisplay::tfReferencePeriodicUpdate(const ros::TimerEvent&)
     }
     catch (GeographicLib::GeographicErr& err)
     {
-      setStatus(::rviz::StatusProperty::Error, "XY reference UTM conversion", QString::fromStdString(err.what()));
-      ROS_ERROR_THROTTLE(2.0, "%s", err.what());
+      setStatus(rviz_common::properties::StatusProperty::Error, "XY reference UTM conversion", QString::fromStdString(err.what()));
+      RCLCPP_ERROR_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "%s", err.what());
       return;
     }
   }
   catch (tf2::TransformException const& ex)
   {
-    setStatus(::rviz::StatusProperty::Error, "XY Reference Transform", QString::fromStdString(ex.what()));
-    ROS_ERROR_THROTTLE(2.0, "%s", ex.what());
+    setStatus(rviz_common::properties::StatusProperty::Error, "XY Reference Transform", QString::fromStdString(ex.what()));
+    RCLCPP_ERROR_THROTTLE(rclcpp::get_logger("rviz_satellite"), *ros_node_->get_clock(), 2000, "%s", ex.what());
     return;
   }
 }
@@ -1211,7 +1219,7 @@ void AerialMapDisplay::transformMapTileToFixedFrame()
   Ogre::Vector3 t_centertile_fixed;
 
   auto header = center_tile_pose_.header;
-  header.stamp = ros::Time();  // ros::Time::now() would be wrong, see the discussion in #105
+  header.stamp = builtin_interfaces::msg::Time{};  // ros_node_->now() would be wrong, see the discussion in #105
   const auto& frame_name = header.frame_id;
   
   auto tile_pose = center_tile_pose_.pose;
@@ -1223,7 +1231,7 @@ void AerialMapDisplay::transformMapTileToFixedFrame()
   // transform the tile origin to fixed frame
   if (context_->getFrameManager()->transform(header, tile_pose, t_centertile_fixed, o_centertile_fixed))
   {
-    setStatus(::rviz::StatusProperty::Ok, "Transform", "Transform OK");
+    setStatus(rviz_common::properties::StatusProperty::Ok, "Transform", "Transform OK");
 
     scene_node_->setPosition(t_centertile_fixed);
     scene_node_->setOrientation(o_centertile_fixed);
@@ -1232,13 +1240,13 @@ void AerialMapDisplay::transformMapTileToFixedFrame()
   {
     // display error
     std::string error;
-    if (context_->getFrameManager()->transformHasProblems(frame_name, ros::Time(), error))
+    if (context_->getFrameManager()->transformHasProblems(frame_name, rclcpp::Time(header.stamp), error))
     {
-      setStatus(::rviz::StatusProperty::Error, "Transform", QString::fromStdString(error));
+      setStatus(rviz_common::properties::StatusProperty::Error, "Transform", QString::fromStdString(error));
     }
     else
     {
-      setStatus(::rviz::StatusProperty::Error, "Transform",
+      setStatus(rviz_common::properties::StatusProperty::Error, "Transform",
                 QString::fromStdString("Could not transform from [" + frame_name + "] to Fixed Frame [" +
                                        fixed_frame_.toStdString() + "] for an unknown reason"));
     }
@@ -1254,5 +1262,5 @@ void AerialMapDisplay::reset()
 
 }  // namespace rviz
 
-#include <pluginlib/class_list_macros.h>
-PLUGINLIB_EXPORT_CLASS(rviz::AerialMapDisplay, rviz::Display)
+#include <pluginlib/class_list_macros.hpp>
+PLUGINLIB_EXPORT_CLASS(rviz::AerialMapDisplay, rviz_common::Display)

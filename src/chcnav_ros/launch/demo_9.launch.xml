@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<launch>
+    <arg name="port" default="/dev/ttyUSB6"/>
+    <arg name="baudrate" default="460800"/>
+    <group>
+      <push-ros-namespace namespace="chcnav"/>
+        <!-- hc_cgi_protocol_process_node -->
+        <node pkg="chcnav" exec="hc_cgi_protocol_process_node" name="hc_topic_driver" output="screen"/>
+
+        <!-- hc_msg_parser_launch_node  -->
+        <node pkg="chcnav" exec="hc_msg_parser_launch_node" name="c_rs232" output="screen">
+            <!-- serial settings -->
+            <param name="type" value="serial"/>
+            <param name="rate" value="1000"/>         <!-- 节点每秒解析最大协议数量 -->
+            <param name="port" value="$(var port)" type="str"/>
+            <param name="baudrate" value="$(var baudrate)" type="int"/>
+            <!-- serial settings end -->
+        </node>
+    </group>
+
+    <node pkg="chcnav" exec="chcnav_fix_demo" name="chcnav_fix_demo" output="screen"/>
+</launch>

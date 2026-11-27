@@ -52,7 +52,7 @@ typedef struct _hc_cgi_short_header
  * @param len 协议总长度（header+crc32+内容）
  * @return int @c 0 校验成功， @c -1 校验失败
  * */
-int hc__cgi_check_crc32(unsigned char *ucBuffer, unsigned int len);
+int hc__cgi_check_crc32(const unsigned char *ucBuffer, unsigned int len);
 
 __END_DECLS
 

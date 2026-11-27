@@ -1,0 +1,37 @@
+<launch>
+  <arg name="use_sim_time" default="false"/>
+  <arg name="speed_in_kmh" default="false"/>
+  <arg name="waypoints_file" default="$(find-pkg-share mpc_tracker)/config/global_path_with_velocity.csv" />
+
+  <arg name="mpc_horizon" default="30" />
+  <arg name="mpc_dt" default="0.1" />
+  <arg name="loop_rate" default="10" />
+  <arg name="output" default="screen" />
+
+  <node pkg="mpc_tracker" exec="mpc_tracker_node" name="mpc_tracker_node"
+        output="$(var output)" on_exit="shutdown">
+
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+    <param name="waypoints_file" value="$(var waypoints_file)" />
+    <param name="speed_in_kmh" value="$(var speed_in_kmh)"/>
+    <param name="mpc_horizon" value="$(var mpc_horizon)" />
+    <param name="mpc_dt" value="$(var mpc_dt)" />
+    <param name="loop_rate" value="$(var loop_rate)" />
+
+    <param name="wheelbase" value="0.9" />
+    <param name="v_max" value="2.7" />
+    <param name="v_min" value="0.0" />
+    <param name="delta_max" value="0.47" />
+    <param name="delta_min" value="-0.47" />
+
+    <param name="q_x" value="15.0" />
+    <param name="q_y" value="15.0" />
+    <param name="q_yaw" value="1.0" />
+    <param name="q_term_x" value="1.0" />
+    <param name="q_term_y" value="1.0" />
+    <param name="q_term_yaw" value="0.1" />
+
+    <param name="r_v" value="1.0" />
+    <param name="r_delta" value="0.5" />
+  </node>
+</launch>

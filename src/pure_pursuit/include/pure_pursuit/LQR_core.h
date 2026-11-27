@@ -2,11 +2,11 @@
 #define PURE_PURSUIT_LQR_CORE_H
 
 // ROS includes
-#include <ros/ros.h>
+#include <rclcpp/rclcpp.hpp>
 
-#include <geometry_msgs/PoseStamped.h>
-#include <geometry_msgs/TwistStamped.h>
-#include <geometry_msgs/Pose.h>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
+#include <geometry_msgs/msg/pose.hpp>
 
 // C++ includes
 #include <vector>
@@ -30,21 +30,20 @@ namespace waypoint_follower
     {
         return static_cast<typename std::underlying_type<T>::type>(t);
     }//创建模板函数获取枚举模式对应的值
-    class LQRNode
+    class LQRNode : public rclcpp::Node
     {
     public:
-        LQRNode();//定义纯跟踪类的构造函数和析构函数
+        explicit LQRNode(const std::string & node_name);//定义纯跟踪类的构造函数和析构函数
         ~LQRNode();
 
         void run();
     private:
-        ros::NodeHandle nh_;//定义ros句柄
-        ros::NodeHandle private_nh_;
         LQR LQR_;//实例化纯跟踪类
         KinematicModel ugv;
-        ros::Publisher pub1_, pub2_,
-        pub11_, pub12_, pub13_, pub14_, pub15_, pub18_,pub19_;
-        ros::Subscriber sub2_;
+        rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr pub1_;
+        rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr
+            pub11_, pub12_, pub13_, pub14_, pub15_, pub18_, pub19_;
+        rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr sub2_;
 
         const int LOOP_RATE_;  // processing frequency（定义处理频率）
 
@@ -54,7 +53,7 @@ namespace waypoint_follower
         bool is_waypoint_set_, is_pose_set_, is_velocity_set_;
         double current_linear_velocity_, command_linear_velocity_;
         double wheel_base_;
-        int expand_size_;
+        int expand_size_{0};
         int32_t velocity_source_;          // 0 = waypoint, 1 = Dialog
         // double const_lookahead_distance_;  // meter
         double const_velocity_;            // km/h
@@ -63,11 +62,11 @@ namespace waypoint_follower
         // double lookahead_distance_ratio_;
         // the next waypoint must be outside of this threshold.
         // double minimum_lookahead_distance_;
-        std::vector<geometry_msgs::Pose> waypoints;
+        std::vector<geometry_msgs::msg::Pose> waypoints;
 
-        void callbackFromCurrentPose(const geometry_msgs::PoseStampedConstPtr& msg);
+        void callbackFromCurrentPose(const geometry_msgs::msg::PoseStamped::ConstSharedPtr& msg);
         // void callbackFromCurrentVelocity(
-        //     const geometry_msgs::TwistStampedConstPtr& msg);
+        //     const geometry_msgs::msg::TwistStamped::ConstSharedPtr& msg);
 
         void initForROS();//定义初始化函数
 
@@ -77,7 +76,7 @@ namespace waypoint_follower
         // void publishControlCommandStamped(
         //     const bool& can_get_curvature, const double& kappa) const;
         //   void publishDeviationCurrentPosition(
-        //     const geometry_msgs::Point& point,
+        //     const geometry_msgs::msg::Point& point,
         //     const std::vector<autoware_msgs::Waypoint>& waypoints) const;//定义发布当前位置偏移量函数
         //   void connectVirtualLastWaypoints(
         //     autoware_msgs::Lane* expand_lane, LaneDirection direction);//定义连接虚拟最终路点函数

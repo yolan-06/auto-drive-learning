@@ -1,5 +1,5 @@
 #include <mpc_tracker/mpc.h>
-#include <ros/ros.h> 
+#include <rclcpp/rclcpp.hpp>
 #include <cmath> // 用于 sin, cos, tan
 #include <vector> // 用于 std::vector
 
@@ -15,8 +15,8 @@ double normalizeAngle(double angle)
 }
 
 // 构造函数：初始化所有参数和矩阵
-Mpc::Mpc()
-    : state_dim_(3), 
+Mpc::Mpc(rclcpp::Node & node)
+    : state_dim_(3),
       control_dim_(2),
       mpc_window_(20),
       dt_(0.05),
@@ -25,13 +25,12 @@ Mpc::Mpc()
       last_solve_ok_(false)
 {
     // --- 从参数服务器获取 (或使用默认值) ---
-    ros::NodeHandle pnh("~"); 
 
     // --- 设置权重 (已包含调参) ---
-    setWeightMatrices();
+    setWeightMatrices(node);
 
     // --- 设置约束 ---
-    setConstraints();
+    setConstraints(node);
 }
 
 // 设置维度
@@ -85,7 +84,7 @@ bool Mpc::solveMpc(const Eigen::Vector3d &x0, const Eigen::MatrixXd &xref, const
     if (!solver_initialized_)
     {
         // 4a. 仅构建一次 Hessian
-        buildHessian(); 
+        buildHessian();
 
         solver_.data()->setNumberOfVariables(num_vars_);
         solver_.data()->setNumberOfConstraints(num_cons_);
@@ -94,17 +93,17 @@ bool Mpc::solveMpc(const Eigen::Vector3d &x0, const Eigen::MatrixXd &xref, const
         solver_.data()->setLinearConstraintsMatrix(linear_matrix_);
         solver_.data()->setLowerBound(lower_bound_);
         solver_.data()->setUpperBound(upper_bound_);
-        
+
         solver_.settings()->setWarmStart(true);
         solver_.settings()->setPolish(true);
-        
+
         //  迭代次数到 150，防止计算超时导致停车
-        solver_.settings()->setMaxIteration(150); 
-        // solver_.settings()->setVerbose(true); 
+        solver_.settings()->setMaxIteration(150);
+        solver_.settings()->setVerbosity(false);
 
         if (!solver_.initSolver())
         {
-            ROS_WARN("[MPC] OSQP failed to initialize solver!");
+            RCLCPP_WARN(rclcpp::get_logger("mpc_tracker"), "[MPC] OSQP failed to initialize solver!");
             return false;
         }
         solver_initialized_ = true;
@@ -112,27 +111,27 @@ bool Mpc::solveMpc(const Eigen::Vector3d &x0, const Eigen::MatrixXd &xref, const
     else
     {
         // 4c. 后续运行：更新所有时变矩阵
-        solver_.updateGradient(gradient_); 
-        solver_.updateLinearConstraintsMatrix(linear_matrix_); 
-        solver_.updateBounds(lower_bound_, upper_bound_); 
+        solver_.updateGradient(gradient_);
+        solver_.updateLinearConstraintsMatrix(linear_matrix_);
+        solver_.updateBounds(lower_bound_, upper_bound_);
     }
 
     // 5. 求解 QP
     if (solver_.solveProblem() != OsqpEigen::ErrorExitFlag::NoError)
     {
-        ROS_WARN("[MPC] OSQP failed to solve problem!");
+        RCLCPP_WARN(rclcpp::get_logger("mpc_tracker"), "[MPC] OSQP failed to solve problem!");
         last_solve_ok_ = false;
         return false;
     }
 
     // 6. 获取解 (e 和 eu)
     mpc_solution_error_state_ = solver_.getSolution();
-    
+
     // 7. 存储参考
     last_xref_ = xref;
     last_uref_ = uref;
     last_solve_ok_ = true;
-    
+
     return true;
 }
 
@@ -144,11 +143,11 @@ Eigen::Vector2d Mpc::getControlCmd()
         // 如果上次求解失败，返回 [0, 0] (安全刹车)
         return Eigen::Vector2d(0.0, 0.0);
     }
-    
+
     // u = u_r + eu
     Eigen::Vector2d eu0 = mpc_solution_error_state_.segment(control_offset(0), control_dim_);
     Eigen::Vector2d ur0 = last_uref_.col(0);
-    
+
     Eigen::Vector2d u_actual = ur0 + eu0;
 
     // 对最终控制指令进行裁剪
@@ -167,33 +166,32 @@ Eigen::VectorXd Mpc::getPredictState()
     {
         Eigen::Vector3d e_k = mpc_solution_error_state_.segment(state_offset(k), state_dim_);
         Eigen::Vector3d xr_k = last_xref_.col(k);
-        
+
         // (!! 关键修复 !!) 归一化预测的航向角，防止Rviz显示跳动
         Eigen::Vector3d x_pred_k = xr_k + e_k;
         x_pred_k(2) = normalizeAngle(x_pred_k(2));
-        
+
         pred_states_absolute.segment(k * state_dim_, state_dim_) = x_pred_k;
     }
-    
+
     return pred_states_absolute;
 }
 
 
 // --- 内部辅助函数 ---
 
-void Mpc::setWeightMatrices()
+void Mpc::setWeightMatrices(rclcpp::Node & node)
 {
-    ros::NodeHandle pnh("~"); 
     double q_x, q_y, q_yaw, q_term_x, q_term_y, q_term_yaw, r_v, r_delta;
-    
-    pnh.param("q_x", q_x, 5.0);
-    pnh.param("q_y", q_y, 5.0);
-    pnh.param("q_yaw", q_yaw, 1.0);
-    pnh.param("q_term_x", q_term_x, 1.0);
-    pnh.param("q_term_y", q_term_y, 1.0);
-    pnh.param("q_term_yaw", q_term_yaw, 0.1);
-    pnh.param("r_v", r_v, 0.1);
-    pnh.param("r_delta", r_delta, 0.1);
+
+    q_x = node.declare_parameter("q_x", 5.0);
+    q_y = node.declare_parameter("q_y", 5.0);
+    q_yaw = node.declare_parameter("q_yaw", 1.0);
+    q_term_x = node.declare_parameter("q_term_x", 1.0);
+    q_term_y = node.declare_parameter("q_term_y", 1.0);
+    q_term_yaw = node.declare_parameter("q_term_yaw", 0.1);
+    r_v = node.declare_parameter("r_v", 0.1);
+    r_delta = node.declare_parameter("r_delta", 0.1);
 
     Q_ = Eigen::MatrixXd(state_dim_, state_dim_);
     Q_ << q_x, 0, 0,
@@ -210,13 +208,12 @@ void Mpc::setWeightMatrices()
           0, r_delta;
 }
 
-void Mpc::setConstraints()
+void Mpc::setConstraints(rclcpp::Node & node)
 {
-    ros::NodeHandle pnh("~"); 
-    pnh.param("v_max", v_max_, 5.0);  
-    pnh.param("v_min", v_min_, 0.0);  
-    pnh.param("delta_max", delta_max_, 0.43); 
-    pnh.param("delta_min", delta_min_, -0.43); 
+    v_max_ = node.declare_parameter("v_max", 5.0);
+    v_min_ = node.declare_parameter("v_min", 0.0);
+    delta_max_ = node.declare_parameter("delta_max", 0.43);
+    delta_min_ = node.declare_parameter("delta_min", -0.43);
 }
 
 void Mpc::buildHessian()
@@ -232,7 +229,7 @@ void Mpc::buildHessian()
             triplets.emplace_back(state_offset(k) + i, state_offset(k) + i, Q_(i, i));
         }
     }
-    
+
     // 终端权重 e_N^T * Q_f * e_N
     for (int i = 0; i < state_dim_; ++i)
     {
@@ -247,7 +244,7 @@ void Mpc::buildHessian()
             triplets.emplace_back(control_offset(k) + i, control_offset(k) + i, R_(i, i));
         }
     }
-    
+
     hessian_.setFromTriplets(triplets.begin(), triplets.end());
 }
 
@@ -260,13 +257,13 @@ void Mpc::buildConstraintMatrix(const Eigen::MatrixXd &xref, const Eigen::Matrix
 {
     linear_matrix_.setZero();
     std::vector<Eigen::Triplet<double>> triplets;
-    
+
     // --- 约束 1: 初始状态 ---
     for (int i = 0; i < state_dim_; ++i)
     {
         triplets.emplace_back(state_offset(0) + i, state_offset(0) + i, 1.0);
     }
-    
+
     // --- 约束 2: 动态约束 e_{k+1} = A_k*e_k + B_k*eu_k ---
     for (int k = 0; k < mpc_window_; ++k)
     {
@@ -286,9 +283,9 @@ void Mpc::buildConstraintMatrix(const Eigen::MatrixXd &xref, const Eigen::Matrix
         B_k << std::cos(yaw_r) * dt_,             0.0,
                std::sin(yaw_r) * dt_,             0.0,
                tan_delta_r / wheelbase_L_ * dt_,  v_r / (wheelbase_L_ * cos_delta_r * cos_delta_r) * dt_;
-        
+
         int row_start = state_offset(k + 1);
-        
+
         // 填充 -A_k
         for (int r = 0; r < state_dim_; ++r) {
             for (int c = 0; c < state_dim_; ++c) {
@@ -319,49 +316,49 @@ void Mpc::buildConstraintMatrix(const Eigen::MatrixXd &xref, const Eigen::Matrix
             triplets.emplace_back(row, col, 1.0);
         }
     }
-    
+
     linear_matrix_.setFromTriplets(triplets.begin(), triplets.end());
 }
 
 
-void Mpc::updateConstraintVectors(const Eigen::Vector3d &x0, 
-                                const Eigen::MatrixXd &xref, 
+void Mpc::updateConstraintVectors(const Eigen::Vector3d &x0,
+                                const Eigen::MatrixXd &xref,
                                 const Eigen::MatrixXd &uref)
 {
     // l 和 u 向量
-    
+
     // --- 约束 1: 初始状态 ---
-    
-    
+
+
     // 分别计算 e0，并对航向角进行归一化
     Eigen::Vector3d e0;
     e0(0) = x0(0) - xref(0, 0); // x 误差
     e0(1) = x0(1) - xref(1, 0); // y 误差
     e0(2) = normalizeAngle( x0(2) - xref(2, 0) ); // 归一化的 yaw 误差
-    
+
     lower_bound_.segment(state_offset(0), state_dim_) = e0;
     upper_bound_.segment(state_offset(0), state_dim_) = e0;
-    
+
     // --- 约束 2: 动态约束 ---
     for (int k = 0; k < mpc_window_; ++k)
     {
         lower_bound_.segment(state_offset(k + 1), state_dim_).setZero();
         upper_bound_.segment(state_offset(k + 1), state_dim_).setZero();
     }
-    
+
     // --- 约束 3: 控制约束 ---
     // u_min - u_r <= eu_k <= u_max - u_r
-    
+
     Eigen::Vector2d u_min(v_min_, delta_min_);
     Eigen::Vector2d u_max(v_max_, delta_max_);
-    
+
     for (int k = 0; k < mpc_window_; ++k)
     {
         Eigen::Vector2d ur_k = uref.col(k);
-        
+
         Eigen::Vector2d l_ctrl = u_min - ur_k;
         Eigen::Vector2d u_ctrl = u_max - ur_k;
-        
+
         lower_bound_.segment(state_offset(mpc_window_ + 1) + k * control_dim_, control_dim_) = l_ctrl;
         upper_bound_.segment(state_offset(mpc_window_ + 1) + k * control_dim_, control_dim_) = u_ctrl;
     }

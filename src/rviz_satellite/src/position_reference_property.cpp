@@ -19,11 +19,12 @@ namespace rviz
 const QString PositionReferenceProperty::FIX_MSG_STRING = "<NavSatFix Message>";
 
 PositionReferenceProperty::PositionReferenceProperty(
-    const QString& name, const QString& default_value, const QString& description, Property* parent,
-    FrameManager* frame_manager, const char* changed_slot, QObject* receiver)
+    const QString& name, const QString& default_value, const QString& description, rviz_common::properties::Property* parent,
+    rviz_common::FrameManager* frame_manager, const char* changed_slot, QObject* receiver)
   : TfFrameProperty(name, default_value, description, parent, frame_manager, true, changed_slot, receiver)
 {
-  connect(this, SIGNAL(requestOptions(EditableEnumProperty*)), this, SLOT(adjustOptionsList()));
+  connect(this, &rviz_common::properties::EditableEnumProperty::requestOptions,
+          this, &PositionReferenceProperty::adjustOptionsList);
 }
 
 void PositionReferenceProperty::adjustOptionsList()

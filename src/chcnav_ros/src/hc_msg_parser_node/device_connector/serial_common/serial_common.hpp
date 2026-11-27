@@ -3,7 +3,9 @@
 
 #include "device_connector.hpp"
 #include "serial/serial.h"
+#include <memory>
 #include <pthread.h>
+#include <stdexcept>
 #include <string>
 #include <termios.h>
 
@@ -13,7 +15,7 @@ class serial_common : public hc__device_connector
 {
 private:
     std::string port = "NULL";          // serial port
-    Serial *serial_device;              // point of serial::Serial obj
+    std::unique_ptr<Serial> serial_device;
     int status = -1;                    // -1 not connected. 1 connected
     uint32_t baudrate = 115200;         // bound rate. 300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800
     bytesize_t bytesize = eightbits;    // data bits,such 7/8 etc
@@ -43,7 +45,8 @@ public:
     serial_common(std::string port, int baudrate, short bits, short stop, std::string parity) : hc__device_connector()
     {
         this->status = -1;
-        this->set(port, baudrate, bits, stop, parity);
+        if (this->set(port, baudrate, bits, stop, parity) < 0)
+            throw std::invalid_argument("Invalid serial configuration for " + port);
     }
 
     int set(std::string port, int baudrate, short bits, short stop, std::string parity)
@@ -115,19 +118,19 @@ public:
         {
             this->parity = parity_none;
         }
-        else if (parity.compare("Odd") != 0)
+        else if (parity == "Odd")
         {
             this->parity = parity_odd;
         }
-        else if (parity.compare("Even") != 0)
+        else if (parity == "Even")
         {
             this->parity = parity_even;
         }
-        else if (parity.compare("Mark") != 0)
+        else if (parity == "Mark")
         {
             this->parity = parity_mark;
         }
-        else if (parity.compare("Space") != 0)
+        else if (parity == "Space")
         {
             this->parity = parity_space;
         }
@@ -149,7 +152,7 @@ public:
      */
     int connect(void)
     {
-        this->serial_device = new Serial(this->port, this->baudrate, Timeout::simpleTimeout(0), this->bytesize, this->parity, this->stopbits, flowcontrol_none);
+        this->serial_device = std::make_unique<Serial>(this->port, this->baudrate, Timeout::simpleTimeout(0), this->bytesize, this->parity, this->stopbits, flowcontrol_none);
         this->serial_device->setRTS(true);
         this->serial_device->setDTR(true);
 
@@ -170,14 +173,14 @@ public:
      */
     int write(char *data, unsigned int len)
     {
-        while (this->status != 1)
+        while (rclcpp::ok() && this->status != 1)
         {
             fprintf(stderr, "serial disconnect, reconnect!\n");
             this->connect();
             sleep(1);
         }
 
-        return this->serial_device->write((unsigned char *)data, len);
+        return rclcpp::ok() ? this->serial_device->write((unsigned char *)data, len) : -1;
     }
 
     /**
@@ -189,13 +192,13 @@ public:
      */
     int read(char *data, unsigned int maxsize)
     {
-        while (this->status != 1)
+        while (rclcpp::ok() && this->status != 1)
         {
             fprintf(stderr, "serial disconnect, reconnect!\n");
             this->connect();
             sleep(1);
         }
-        return this->serial_device->read((unsigned char *)data, maxsize);
+        return rclcpp::ok() ? this->serial_device->read((unsigned char *)data, maxsize) : -1;
     }
 
     /**
@@ -207,8 +210,7 @@ public:
     {
         this->status = -1;
 
-        if (this->serial_device->isOpen())
-            this->serial_device->close();
+        this->serial_device.reset();
 
         return 0;
     }

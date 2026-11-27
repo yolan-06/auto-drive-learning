@@ -1,14 +1,14 @@
-#include "chcnav/hc_sentence.h"
-#include "chcnav/hcinspvatzcb.h"
-#include "ros/ros.h"
-#include "sensor_msgs/Imu.h"
-#include "sensor_msgs/NavSatFix.h"
-#include "std_msgs/String.h"
+#include <chcnav/msg/hc_sentence.hpp>
+#include <chcnav/msg/hc_inspvatzcb.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
+#include <std_msgs/msg/string.hpp>
 
-#include "geometry_msgs/TransformStamped.h"
-#include "tf/tf.h"
-#include "tf/transform_broadcaster.h"
-#include "tf2_ros/static_transform_broadcaster.h"
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+
+#include <tf2_ros/static_transform_broadcaster.h>
 
 #include <map>
 #include <string>
@@ -22,27 +22,27 @@ using namespace std;
  *
  * @param msg
  * */
-static void pvt_callback(const chcnav::hcinspvatzcb::ConstPtr &msg);
+static void pvt_callback(const chcnav::msg::HcInspvatzcb::ConstSharedPtr &msg);
 
-static ros::Publisher gs_imu_pub;
-static ros::Publisher gs_fix_pub;
+static rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr gs_imu_pub;
+static rclcpp::Publisher<sensor_msgs::msg::NavSatFix>::SharedPtr gs_fix_pub;
 
 /**
  * @brief broadcaste static tf.
  * */
 int main(int argc, char **argv)
 {
-    ros::init(argc, argv, "chcnav_fix_demo");
-    ros::NodeHandle nh;
-    ros::NodeHandle private_nh("~");
+    rclcpp::init(argc, argv);
+    auto node = rclcpp::Node::make_shared("chcnav_fix_demo");
 
-    tf2_ros::StaticTransformBroadcaster stf_pub;
+
+
+    tf2_ros::StaticTransformBroadcaster stf_pub(node);
     tf2::Quaternion qtn;
 
-    geometry_msgs::TransformStamped ts;
+    geometry_msgs::msg::TransformStamped ts;
 
-    ts.header.seq = 1;
-    ts.header.stamp = ros::Time::now();
+    ts.header.stamp = node->now();
     ts.header.frame_id = "map";
     ts.child_frame_id = "chcnav";
 
@@ -64,20 +64,23 @@ int main(int argc, char **argv)
 
     stf_pub.sendTransform(ts);
 
-    gs_imu_pub = private_nh.advertise<sensor_msgs::Imu>("imu", 1000);
-    gs_fix_pub = private_nh.advertise<sensor_msgs::NavSatFix>("fix", 1000);
+    gs_imu_pub = node->create_publisher<sensor_msgs::msg::Imu>("~/imu", 1000);
+    gs_fix_pub = node->create_publisher<sensor_msgs::msg::NavSatFix>("~/fix", 1000);
 
-    ros::Subscriber pvt_source = private_nh.subscribe("/chcnav/devpvt", 1000, pvt_callback);
+    auto pvt_source = node->create_subscription<chcnav::msg::HcInspvatzcb>("/chcnav/devpvt", 1000, pvt_callback);
 
-    ros::spin();
+    rclcpp::spin(node);
+    gs_imu_pub.reset();
+    gs_fix_pub.reset();
+    rclcpp::shutdown();
 
     return 0;
 }
 
-static void pvt_callback(const chcnav::hcinspvatzcb::ConstPtr &msg)
+static void pvt_callback(const chcnav::msg::HcInspvatzcb::ConstSharedPtr &msg)
 {
-    sensor_msgs::Imu imu;
-    sensor_msgs::NavSatFix fix;
+    sensor_msgs::msg::Imu imu;
+    sensor_msgs::msg::NavSatFix fix;
 
     // publish NavSatFix msg
     fix.header = msg->header;
@@ -91,11 +94,11 @@ static void pvt_callback(const chcnav::hcinspvatzcb::ConstPtr &msg)
     else
         fix.status.status = fix.status.STATUS_NO_FIX;
 
-    gs_fix_pub.publish(fix);
+    gs_fix_pub->publish(fix);
 
     // publish imu msg
     imu.header = msg->header;
-    imu.header.stamp = ros::Time::now();
+    imu.header.stamp = msg->header.stamp;
 
     imu.angular_velocity.x = msg->vehicle_angular_velocity.x / 180 * M_PI;
     imu.angular_velocity.y = msg->vehicle_angular_velocity.y / 180 * M_PI;
@@ -114,7 +117,9 @@ static void pvt_callback(const chcnav::hcinspvatzcb::ConstPtr &msg)
     else
         yaw = 360 - msg->heading2;
 
-    imu.orientation = tf::createQuaternionMsgFromRollPitchYaw(msg->roll / 180 * M_PI, -msg->pitch / 180 * M_PI, yaw / 180 * M_PI);
+    tf2::Quaternion orientation;
+    orientation.setRPY(msg->roll / 180 * M_PI, -msg->pitch / 180 * M_PI, yaw / 180 * M_PI);
+    imu.orientation = tf2::toMsg(orientation);
 
-    gs_imu_pub.publish(imu);
+    gs_imu_pub->publish(imu);
 }

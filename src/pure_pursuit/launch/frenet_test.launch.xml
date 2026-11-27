@@ -1,0 +1,16 @@
+<launch>
+  <arg name="waypoints_file" default="$(find-pkg-share pure_pursuit)/paths/global_path_with_velocity.csv"/>
+  <arg name="output_dir" default="output"/>
+  <arg name="record_on_start" default="false"/>
+  <arg name="pose_topic" default="gnss_pose"/>
+  <arg name="track_progress" default="false"/>
+  <node pkg="pure_pursuit" exec="frenet_planner.py" name="frenet_planner_enhanced_node" output="screen">
+    <param name="record_on_start" value="$(var record_on_start)"/>
+    <param name="pose_topic" value="$(var pose_topic)" type="str"/>
+    <param name="track_progress" value="$(var track_progress)" type="bool"/>
+    <param name="path_file" value="$(var waypoints_file)"/>
+    <param name="output_raw_csv_file" value="$(var output_dir)/tracking_errors_raw.csv"/>
+    <param name="output_downsampled_csv_file" value="$(var output_dir)/tracking_errors_downsampled_1m.csv"/>
+    <param name="output_graph_file" value="$(var output_dir)/tracking_errors.png"/>
+  </node>
+</launch>

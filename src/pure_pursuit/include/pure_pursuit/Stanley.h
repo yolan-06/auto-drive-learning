@@ -8,9 +8,9 @@
 #include <vector>
 #include <cmath>
 #include <algorithm>
-#include <ros/ros.h>
-#include <geometry_msgs/PoseStamped.h>
-#include <geometry_msgs/TwistStamped.h>
+#include <rclcpp/rclcpp.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
 using namespace std;
 
 
@@ -27,12 +27,12 @@ namespace waypoint_follower
         // variables
         bool is_linear_interpolation_;//是否设置线性插值标志位
         int next_waypoint_number_;//下一路径点索引
-        geometry_msgs::Point next_target_position_;//下一个目标位姿
+        geometry_msgs::msg::Point next_target_position_;//下一个目标位姿
         double lookahead_distance_;//定义前瞻量变量
         double minimum_lookahead_distance_;//定义最小前瞻量变量
-        geometry_msgs::Pose current_pose_;//定义当前位姿
+        geometry_msgs::msg::Pose current_pose_;//定义当前位姿
         double current_linear_velocity_;//定义当前线速度
-        std::vector<geometry_msgs::Pose> waypoints2;
+        std::vector<geometry_msgs::msg::Pose> waypoints2;
         double k;
         double v_set;
         double L_set;
@@ -40,9 +40,9 @@ namespace waypoint_follower
         //   std::vector<autoware_msgs::Waypoint> current_waypoints_;//定义当前路径点
 
         // functions
-        double calcCurvature(geometry_msgs::Point target) const;//声明计算曲率函数
+        double calcCurvature(geometry_msgs::msg::Point target) const;//声明计算曲率函数
         bool interpolateNextTarget(
-            int next_waypoint, geometry_msgs::Point* next_target) const;//声明线性插值下一目标点函数
+            int next_waypoint, geometry_msgs::msg::Point* next_target) const;//声明线性插值下一目标点函数
         void getNextWaypoint();//声明获取下一路径点函数
 
         public:
@@ -76,7 +76,7 @@ namespace waypoint_follower
         //   {
         //     current_waypoints_ = wps;
         //   }
-        void setCurrentPose(const geometry_msgs::PoseStampedConstPtr& msg)//设置当前位姿
+        void setCurrentPose(const geometry_msgs::msg::PoseStamped::ConstSharedPtr& msg)//设置当前位姿
         {
             current_pose_ = msg->pose;
         }
@@ -86,15 +86,15 @@ namespace waypoint_follower
         }
 
         // for debug on ROS
-        //   geometry_msgs::Point getPoseOfNextWaypoint() const//获取下一路径点位姿
+        //   geometry_msgs::msg::Point getPoseOfNextWaypoint() const//获取下一路径点位姿
         //   {
         //     return current_waypoints_.at(next_waypoint_number_).pose.pose.position;
         //   }
-        geometry_msgs::Point getPoseOfNextTarget() const//获取下一目标点位姿
+        geometry_msgs::msg::Point getPoseOfNextTarget() const//获取下一目标点位姿
         {
             return next_target_position_;
         }
-        geometry_msgs::Pose getCurrentPose() const//获取当前整车位姿
+        geometry_msgs::msg::Pose getCurrentPose() const//获取当前整车位姿
         {
             return current_pose_;
         }
@@ -118,7 +118,7 @@ namespace waypoint_follower
         // processing
         bool canGetCurvature(double* output_kappa);//判断是否能够有效获得曲率
 
-        void setwatpoints(std::vector<geometry_msgs::Pose> a_waypoints)
+        void setwatpoints(std::vector<geometry_msgs::msg::Pose> a_waypoints)
         {
             for (int i = 0; i < a_waypoints.size(); i++)
             {
@@ -126,7 +126,7 @@ namespace waypoint_follower
             }
         }
 
-        geometry_msgs::Point getPoseOfNextWaypoint() const//获取下一路径点位姿
+        geometry_msgs::msg::Point getPoseOfNextWaypoint() const//获取下一路径点位姿
         {
             return waypoints2.at(next_waypoint_number_).position;
         }
@@ -136,7 +136,7 @@ namespace waypoint_follower
             return next_waypoint_number_;
         }
 
-        std::vector<geometry_msgs::Pose> getCurrentWaypoints() const//获取当前路径点
+        std::vector<geometry_msgs::msg::Pose> getCurrentWaypoints() const//获取当前路径点
         {
         return waypoints2;
         }

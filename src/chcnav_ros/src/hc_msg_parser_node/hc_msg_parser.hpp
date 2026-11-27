@@ -1,14 +1,15 @@
 #ifndef __HC_MSG_PARSER_NODE_HPP_
 #define __HC_MSG_PARSER_NODE_HPP_
 
-#include "ros/ros.h"
+#include <rclcpp/rclcpp.hpp>
 
 #include <string>
+#include <thread>
 #include <unistd.h>
 
-#include "chcnav/hc_sentence.h"
-#include "chcnav/int8_array.h"
-#include "chcnav/string.h"
+#include <chcnav/msg/hc_sentence.hpp>
+#include <chcnav/msg/int8_array.hpp>
+#include <chcnav/msg/string.hpp>
 #include "device_connector.hpp"
 #include "hc_msg_parser.h"
 
@@ -74,20 +75,19 @@ class hc__msg_parser_node
 private:
     int state = -1;          // 标识初始化状态 -1 初始化失败，1 初始化成功
     unsigned int hz = 0;     // 消息发布频率（每秒最大发布消息数量）
-    hc__msg_parser_t parser; // 数据解析器
+    hc__msg_parser_t parser{}; // 数据解析器
     hc__msg_token_t token;   // token
     string node_name;        // 节点名称
 public:
-    ros::NodeHandle *nh;         // 节点handle
-    ros::NodeHandle *private_nh; // private 节点handle
-    ros::Publisher nmea_puber;   // nmea topic
-    ros::Publisher hc_puber;     // hc topic
-    ros::Subscriber write_suber; // sub topic
+    rclcpp::Node::SharedPtr nh;
+    rclcpp::Publisher<chcnav::msg::String>::SharedPtr nmea_puber;   // nmea topic
+    rclcpp::Publisher<chcnav::msg::HcSentence>::SharedPtr hc_puber;     // hc topic
+    rclcpp::Subscription<chcnav::msg::Int8Array>::SharedPtr write_suber; // sub topic
 
-    chcnav::string nmea_msg;    // nmea msg
-    chcnav::hc_sentence hc_msg; // hc msg
+    chcnav::msg::String nmea_msg;    // nmea msg
+    chcnav::msg::HcSentence hc_msg; // hc msg
 
-    hc__device_connector *device_connector; // 设备连接器
+    hc__device_connector *device_connector{nullptr}; // 设备连接器
 
     /**
      * @brief 构建一个节点
@@ -96,25 +96,25 @@ public:
      * @param device_connector 已经初始化的设备连接器
      * @param node_name 节点名称
      * */
-    hc__msg_parser_node(unsigned int hz, hc__device_connector *device_connector, ros::NodeHandle *nh, ros::NodeHandle *private_nh, string node_name)
+    hc__msg_parser_node(unsigned int hz, hc__device_connector *device_connector, rclcpp::Node::SharedPtr nh, string node_name)
     {
-        if (NULL != nh && NULL != private_nh && NULL != device_connector)
+        if (nh && device_connector)
         {
             this->nh = nh;
-            this->private_nh = private_nh;
 
             // 初始化nmea协议话题
-            this->nmea_puber = this->nh->advertise<chcnav::string>("nmea_sentence", 1000); // a public topic
-            this->nmea_msg.header.seq = 0;
+            this->nmea_puber = this->nh->create_publisher<chcnav::msg::String>("nmea_sentence", 1000); // a public topic
+
             this->nmea_msg.header.frame_id = node_name;
 
             // 初始化华测自定义协议话题
-            this->hc_puber = this->nh->advertise<chcnav::hc_sentence>("hc_sentence", 1000); // a public topic
-            this->hc_msg.header.seq = 0;
+            this->hc_puber = this->nh->create_publisher<chcnav::msg::HcSentence>("hc_sentence", 1000); // a public topic
+
             this->hc_msg.header.frame_id = node_name;
 
             // 订阅写话题
-            this->write_suber = this->private_nh->subscribe("write", 20, &hc__msg_parser_node::node_write, this);
+            this->write_suber = this->nh->create_subscription<chcnav::msg::Int8Array>(
+                "~/write", 20, [this](chcnav::msg::Int8Array::ConstSharedPtr message) { node_write(message); });
 
             // 初始化解析器
             hc__init_msg_parser(&this->parser, HC_PROTOCOL_MAX_LEN, parser_read_handler, this);
@@ -142,23 +142,29 @@ public:
 
         if (this->state != 1)
         {
-            ROS_ERROR("node init failed !");
+            RCLCPP_ERROR(rclcpp::get_logger("chcnav"), "node init failed !");
             return;
         }
 
-        ros::AsyncSpinner spinner(1);
-        spinner.start();
+        rclcpp::executors::SingleThreadedExecutor executor;
+        executor.add_node(nh);
+        if (hz == 0) {
+            executor.spin();
+            return;
+        }
+        std::thread spinner([&executor] { executor.spin(); });
 
         usleep(300 * 1000); // 此处延时才能保证正常实现文件读取
 
-        ros::Rate loop_rate(this->hz);
-        while (ros::ok()) // 此处循环表示直到成功取到一次数据（指通过校验，hc cgi 自定义协议或者 nmea 协议）后才 break 该层循环进入 sleep
+        rclcpp::Rate loop_rate(this->hz);
+        while (rclcpp::ok()) // 此处循环表示直到成功取到一次数据（指通过校验，hc cgi 自定义协议或者 nmea 协议）后才 break 该层循环进入 sleep
         {
-            while (1)
+            while (rclcpp::ok())
             {
                 device_connector->judge_connect_state();
 
-                hc__msg_parser_scan(&this->parser, &this->token);
+                if (hc__msg_parser_scan(&this->parser, &this->token) < 0)
+                    break;
                 switch (token.type)
                 {
                     case HC__TOKERN_HC_SHORT_MSG:
@@ -189,7 +195,7 @@ public:
                     case HC__TOKERN_NONE:
                     case HC__TOKERN_ERROR:
                     default:
-                        // ROS_WARN("[S%d] %s", parser.error.error_code, parser.error.description);
+                        // RCLCPP_WARN(rclcpp::get_logger("chcnav"), "[S%d] %s", parser.error.error_code, parser.error.description);
                         parser.error.error_code = HC__STATE_NONE;
                         memset(parser.error.description, 0x00, sizeof(parser.error.description));
                         parser.state = HC__STATE_S0;
@@ -206,6 +212,8 @@ public:
             }
             loop_rate.sleep();
         };
+        executor.cancel();
+        spinner.join();
     };
 
     /**
@@ -216,16 +224,28 @@ public:
     /**
      * @brief 设备写入信息话题回调函数
      * */
-    void node_write(const chcnav::int8_array::ConstPtr &msg)
+    void node_write(const chcnav::msg::Int8Array::ConstSharedPtr &msg) try
     {
-        this->device_connector->write((char *)&msg->data[0], msg->data.size());
-    };
+        this->device_connector->write((char *)msg->data.data(), msg->data.size());
+    }
+    catch (const std::exception &error)
+    {
+        RCLCPP_ERROR(nh->get_logger(), "Cannot write receiver data: %s", error.what());
+    }
 
-    ~hc__msg_parser_node() { this->device_connector->disconnect(); }
+    ~hc__msg_parser_node()
+    {
+        free(parser.buffer.value);
+        if (device_connector)
+            device_connector->disconnect();
+    }
 };
 
-int parser_read_handler(void *buffer, size_t size, size_t *size_read, void *parser_id)
+int parser_read_handler(void *buffer, size_t size, size_t *size_read, void *parser_id) try
 {
+    if (!rclcpp::ok())
+        return -1;
+
     hc__msg_parser_node *parser_node = (hc__msg_parser_node *)parser_id;
 
     int read_size = parser_node->device_connector->read((char *)buffer, size);
@@ -235,7 +255,13 @@ int parser_read_handler(void *buffer, size_t size, size_t *size_read, void *pars
         *size_read = 0;
 
     return 0;
-};
+}
+catch (const std::exception &error)
+{
+    RCLCPP_ERROR(rclcpp::get_logger("chcnav"), "Cannot read receiver data: %s", error.what());
+    rclcpp::shutdown();
+    return -1;
+}
 
 int msg_recv_callback(hc__single_msg_t single_msg, hc__msg_parser_node *node)
 {
@@ -253,8 +279,7 @@ int msg_recv_callback(hc__single_msg_t single_msg, hc__msg_parser_node *node)
             if (single_msg.value_len < 5)
                 return -1;
 
-            node->nmea_msg.header.seq++;
-            node->nmea_msg.header.stamp = ros::Time::now();
+            node->nmea_msg.header.stamp = node->nh->now();
             node->nmea_msg.sentence.clear();
 
             char nmea_end_2[2];
@@ -292,7 +317,7 @@ int msg_recv_callback(hc__single_msg_t single_msg, hc__msg_parser_node *node)
             }
             else
             {
-                node->nmea_puber.publish(node->nmea_msg);                         
+                node->nmea_puber->publish(node->nmea_msg);
             }
             break;
 
@@ -301,15 +326,15 @@ int msg_recv_callback(hc__single_msg_t single_msg, hc__msg_parser_node *node)
             node->hc_msg.msg_id = single_msg.type_value.cgi_header.msg_id;
 
             // 发布时间
-            node->hc_msg.header.seq++;
-            node->hc_msg.header.stamp = ros::Time::now();
+
+            node->hc_msg.header.stamp = node->nh->now();
 
             // 赋值data
             node->hc_msg.data.resize(single_msg.value_len);
             memcpy(&node->hc_msg.data[0], single_msg.value, single_msg.value_len);
 
             // 发布
-            node->hc_puber.publish(node->hc_msg);
+            node->hc_puber->publish(node->hc_msg);
             break;
 
         case HC__MSG_CGI_SHORT_HEADER:
@@ -317,18 +342,18 @@ int msg_recv_callback(hc__single_msg_t single_msg, hc__msg_parser_node *node)
             node->hc_msg.msg_id = single_msg.type_value.cgi_short_header.msg_id;
 
             // 发布时间
-            node->hc_msg.header.seq++;
-            node->hc_msg.header.stamp = ros::Time::now();
+
+            node->hc_msg.header.stamp = node->nh->now();
 
             // 赋值data
             node->hc_msg.data.resize(single_msg.value_len);
             memcpy(&node->hc_msg.data[0], single_msg.value, single_msg.value_len);
 
             // 发布
-            node->hc_puber.publish(node->hc_msg);
+            node->hc_puber->publish(node->hc_msg);
             break;
         default:
-            ROS_WARN("protocol unsupport");
+            RCLCPP_WARN(rclcpp::get_logger("chcnav"), "protocol unsupport");
             break;
     }
 

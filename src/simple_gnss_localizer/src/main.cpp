@@ -1,16 +1,16 @@
 
-#include <ros/ros.h>
-#include <geometry_msgs/PointStamped.h>
-#include <geometry_msgs/PoseStamped.h>
-#include <nav_msgs/Odometry.h>
-#include <nav_msgs/Path.h>
-#include <geometry_msgs/Twist.h>
-#include <ros/ros.h>
-#include <sensor_msgs/NavSatFix.h>
-#include <std_msgs/Bool.h>
-#include <tf/transform_broadcaster.h>
-#include <tf/tf.h>
-#include <gnss_localizer/hcinspvatzcb.h>
+#include <rclcpp/rclcpp.hpp>
+#include <geometry_msgs/msg/point_stamped.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <geometry_msgs/msg/twist.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
+#include <std_msgs/msg/bool.hpp>
+#include <tf2_ros/transform_broadcaster.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#include <chcnav/msg/hc_inspvatzcb.hpp>
 
 #include <iostream>
 #include <Eigen/Core>
@@ -22,14 +22,17 @@
 
 const double PI = M_PI;
 
-static ros::Publisher pose_publisher;
+static rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_publisher;
+static std::shared_ptr<tf2_ros::TransformBroadcaster> broadcaster;
 
-static ros::Publisher stat_publisher, path_publisher, odometry_publisher;
-static std_msgs::Bool gnss_stat_msg;
+static rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr stat_publisher;
+static rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher;
+static rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odometry_publisher;
+static std_msgs::msg::Bool gnss_stat_msg;
 
-static geometry_msgs::PoseStamped _prev_pose;
-static geometry_msgs::Quaternion _quat;
-nav_msgs::Path nav_path_;
+static geometry_msgs::msg::PoseStamped _prev_pose;
+static geometry_msgs::msg::Quaternion _quat;
+nav_msgs::msg::Path nav_path_;
 
 static double yaw;
 // true if position history is long enough to compute orientation
@@ -43,7 +46,7 @@ bool _save_origin = false;
 bool _load_origin = false;
 double ori_lat, ori_lon, ori_alt;
 
-static void GNSSCallback(const gnss_localizer::hcinspvatzcb::ConstPtr &msg)
+static void GNSSCallback(const chcnav::msg::HcInspvatzcb::ConstSharedPtr &msg)
 {
   // Check the gps_status.
   if (msg->stat[1] == 4)
@@ -51,7 +54,7 @@ static void GNSSCallback(const gnss_localizer::hcinspvatzcb::ConstPtr &msg)
   }
   else
   {
-    ROS_WARN("[GpsCallBack]: Bad gps message!");
+    RCLCPP_WARN(rclcpp::get_logger("gnss_localizer"), "[GpsCallBack]: Bad gps message!");
     // return;
   }
 
@@ -64,25 +67,23 @@ static void GNSSCallback(const gnss_localizer::hcinspvatzcb::ConstPtr &msg)
     if (_save_origin)
     {
       //  TODO: save origin
-      ROS_WARN("ori gnss: %.8f,%.8f,%.8f", init_lla_[0], init_lla_[1], init_lla_[2]);
+      RCLCPP_WARN(rclcpp::get_logger("gnss_localizer"), "ori gnss: %.8f,%.8f,%.8f", init_lla_[0], init_lla_[1], init_lla_[2]);
     }
-    ROS_WARN("first gnss: %.8f,%.8f,%.8f", init_lla_[0], init_lla_[1], init_lla_[2]);
+    RCLCPP_WARN(rclcpp::get_logger("gnss_localizer"), "first gnss: %.8f,%.8f,%.8f", init_lla_[0], init_lla_[1], init_lla_[2]);
   }
   if (_load_origin)
   {
     init_lla_ = Eigen::Vector3d(ori_lat, ori_lon, ori_alt);
   }
 
-  static tf::TransformBroadcaster pose_broadcaster;
-  tf::Transform pose_transform;
-  tf::Quaternion pose_q;
+  tf2::Transform pose_transform;
+  tf2::Quaternion pose_q;
 
   Eigen::Vector3d enu;
   ImuGpsLocalization::ConvertLLAToENU(init_lla_, Eigen::Vector3d(msg->latitude, msg->longitude, msg->altitude), &enu);
 
-  geometry_msgs::PoseStamped pose;
+  geometry_msgs::msg::PoseStamped pose;
   pose.header = msg->header;
-  // pose.header.stamp = ros::Time::now();
   pose.header.frame_id = "map";
   // pose.pose.position.x = enu(0) + 46.5;
   // pose.pose.position.y = enu(1) + 3.5;  //卫星建图定位
@@ -107,7 +108,8 @@ static void GNSSCallback(const gnss_localizer::hcinspvatzcb::ConstPtr &msg)
   // if (distance > 0.02)
   // {
   //   yaw = atan2(pose.pose.position.y - _prev_pose.pose.position.y, pose.pose.position.x - _prev_pose.pose.position.x);
-  //   _quat = tf::createQuaternionMsgFromYaw(yaw);
+  //   tf2::Quaternion orientation;
+
   //   _prev_pose = pose;
   //   _orientation_ready = true;
   // }
@@ -122,7 +124,9 @@ static void GNSSCallback(const gnss_localizer::hcinspvatzcb::ConstPtr &msg)
     yaw = yaw - 2 * M_PI;
   }
   
-  _quat = tf::createQuaternionMsgFromYaw(yaw);
+  tf2::Quaternion orientation;
+    orientation.setRPY(0.0, 0.0, yaw);
+    _quat = tf2::toMsg(orientation);
   _orientation_ready = true;
 
   if (_orientation_ready)
@@ -138,11 +142,11 @@ static void GNSSCallback(const gnss_localizer::hcinspvatzcb::ConstPtr &msg)
     //     0,           0,           0,           1
     // );
     // // 将Pose消息转换为TF Transform
-    // tf::Pose tf_pose;
-    // tf::poseMsgToTF(pose.pose, tf_pose);
+    // tf2::Transform tf_pose;
+    // tf2::fromMsg(pose.pose, tf_pose);
 
     // // 应用变换矩阵
-    // tf::Pose transformed_pose = tf_pose * tf::Pose(tf::Matrix3x3(transform_matrix.topLeftCorner<3, 3>()), tf::Vector3(transform_matrix.topRightCorner<3, 1>()));
+    // tf2::Pose transformed_pose = tf_pose * tf2::Pose(tf2::Matrix3x3(transform_matrix.topLeftCorner<3, 3>()), tf2::Vector3(transform_matrix.topRightCorner<3, 1>()));
 
     // static Eigen::Matrix4d transform_matrix(
     //     0.61608979, -0.78763759, -0.00777113, -3.48256211,
@@ -174,96 +178,108 @@ static void GNSSCallback(const gnss_localizer::hcinspvatzcb::ConstPtr &msg)
     // double ty = transform_matrix(1, 3);
     // double tz = transform_matrix(2, 3);
 
-    // // 创建tf::Vector3对象
-    // tf::Vector3 tf_translation(tx, ty, tz);
+    // // 创建tf2::Vector3对象
+    // tf2::Vector3 tf_translation(tx, ty, tz);
 
     // // 从Eigen矩阵中提取旋转矩阵
-    // tf::Matrix3x3 tf_rotation_matrix(
+    // tf2::Matrix3x3 tf_rotation_matrix(
     //     transform_matrix(0, 0), transform_matrix(0, 1), transform_matrix(0, 2),
     //     transform_matrix(1, 0), transform_matrix(1, 1), transform_matrix(1, 2),
     //     transform_matrix(2, 0), transform_matrix(2, 1), transform_matrix(2, 2)
     // );
 
-    // // 创建tf::Quaternion对象
-    // tf::Quaternion tf_rotation;
+    // // 创建tf2::Quaternion对象
+    // tf2::Quaternion tf_rotation;
     // tf_rotation_matrix.getRotation(tf_rotation);
 
-    // // 创建tf::Transform对象
-    // tf::Transform tf_transform2;
+    // // 创建tf2::Transform对象
+    // tf2::Transform tf_transform2;
     // tf_transform2.setOrigin(tf_translation);
     // tf_transform2.setRotation(tf_rotation);
 
     // // 将Pose消息转换为TF Transform
-    // tf::Pose tf_pose;
-    // tf::poseMsgToTF(pose.pose, tf_pose);
+    // tf2::Transform tf_pose;
+    // tf2::fromMsg(pose.pose, tf_pose);
 
     // // 应用变换矩阵
-    // tf::Pose transformed_pose;
+    // tf2::Transform transformed_pose;
     // transformed_pose = tf_transform2 * tf_pose;
 
     // // 将变换后的TF Transform转换回Pose消息
-    // geometry_msgs::PoseStamped transformed_pose_msg;
-    // tf::poseTFToMsg(transformed_pose, transformed_pose_msg.pose);
+    // geometry_msgs::msg::PoseStamped transformed_pose_msg;
+    // tf2::toMsg(transformed_pose, transformed_pose_msg.pose);
 
     // // 保留原始消息的头部信息
     // transformed_pose_msg.header = pose.header;
 
-    nav_msgs::Odometry odometry_pose;
+    nav_msgs::msg::Odometry odometry_pose;
     odometry_pose.header = pose.header;
     odometry_pose.pose.pose = pose.pose;
     odometry_pose.pose.covariance[0] = 0.01;
     odometry_pose.pose.covariance[7] = 0.01;
     odometry_pose.pose.covariance[14] = 0.01;
 
-    pose_publisher.publish(pose);
-    // pose_publisher.publish(transformed_pose_msg);
-    odometry_publisher.publish(odometry_pose);
-    stat_publisher.publish(gnss_stat_msg);
+    pose_publisher->publish(pose);
+    // pose_publisher->publish(transformed_pose_msg);
+    odometry_publisher->publish(odometry_pose);
+    stat_publisher->publish(gnss_stat_msg);
 
     // publish the path
     nav_path_.header = pose.header;
     nav_path_.poses.push_back(pose);
     // nav_path_.poses.push_back(transformed_pose_msg);
-    path_publisher.publish(nav_path_);
+    path_publisher->publish(nav_path_);
 
     //  pub tf
-    static tf::TransformBroadcaster br;
-    tf::Transform transform;
-    tf::Quaternion q;
-    transform.setOrigin(tf::Vector3(pose.pose.position.x, pose.pose.position.y, pose.pose.position.z));
+
+    tf2::Transform transform;
+    tf2::Quaternion q;
+    transform.setOrigin(tf2::Vector3(pose.pose.position.x, pose.pose.position.y, pose.pose.position.z));
     q.setRPY(0, 0, yaw);
-    // transform3.setOrigin(tf::Vector3(transformed_pose_msg.pose.position.x, transformed_pose_msg.pose.position.y, transformed_pose_msg.pose.position.z));
-    // tf::Quaternion q_1(transformed_pose_msg.pose.orientation.x, transformed_pose_msg.pose.orientation.y, transformed_pose_msg.pose.orientation.z, transformed_pose_msg.pose.orientation.w);
-    // tf::Matrix3x3 m(q_1);
+    // transform3.setOrigin(tf2::Vector3(transformed_pose_msg.pose.position.x, transformed_pose_msg.pose.position.y, transformed_pose_msg.pose.position.z));
+    // tf2::Quaternion q_1(transformed_pose_msg.pose.orientation.x, transformed_pose_msg.pose.orientation.y, transformed_pose_msg.pose.orientation.z, transformed_pose_msg.pose.orientation.w);
+    // tf2::Matrix3x3 m(q_1);
     // double roll, pitch, yaw;
     // m.getRPY(roll, pitch, yaw);
     // q.setRPY(roll, pitch, yaw);
     transform.setRotation(q);
-    br.sendTransform(tf::StampedTransform(transform, msg->header.stamp, "map", "gps"));
+
+    geometry_msgs::msg::TransformStamped tf_message;
+    tf_message.header.stamp = msg->header.stamp;
+    tf_message.header.frame_id = "map";
+    tf_message.child_frame_id = "gps";
+    tf_message.transform = tf2::toMsg(transform);
+    broadcaster->sendTransform(tf_message);
 
   }
 }
 
 int main(int argc, char **argv)
 {
-  ros::init(argc, argv, "gnss_localizer");
-  ros::NodeHandle nh;
-  ros::NodeHandle pnh("~");
-  pnh.getParam("save_origin", _save_origin);
-  pnh.getParam("load_origin", _load_origin);
-  pnh.getParam("ori_lat", ori_lat);
-  pnh.getParam("ori_lon", ori_lon);
-  pnh.getParam("ori_alt", ori_alt);
+  rclcpp::init(argc, argv);
+  auto node = rclcpp::Node::make_shared("gnss_localizer");
+  broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(node);
+  _save_origin = node->declare_parameter("save_origin", _save_origin);
+  _load_origin = node->declare_parameter("load_origin", _load_origin);
+  ori_lat = node->declare_parameter("ori_lat", ori_lat);
+  ori_lon = node->declare_parameter("ori_lon", ori_lon);
+  ori_alt = node->declare_parameter("ori_alt", ori_alt);
 
-  ROS_WARN("load ori: %.8f,%.8f,%.8f", ori_lat, ori_lon, ori_alt);
+  RCLCPP_WARN(rclcpp::get_logger("gnss_localizer"), "load ori: %.8f,%.8f,%.8f", ori_lat, ori_lon, ori_alt);
 
-  pose_publisher = nh.advertise<geometry_msgs::PoseStamped>("gnss_pose", 1000);
-  stat_publisher = nh.advertise<std_msgs::Bool>("/gnss_stat", 1000);
-  path_publisher = nh.advertise<nav_msgs::Path>("nav_path", 10);
-  odometry_publisher = nh.advertise<nav_msgs::Odometry> ("gnss_odometry", 1000);
+  pose_publisher = node->create_publisher<geometry_msgs::msg::PoseStamped>("gnss_pose", 1000);
+  stat_publisher = node->create_publisher<std_msgs::msg::Bool>("/gnss_stat", 1000);
+  path_publisher = node->create_publisher<nav_msgs::msg::Path>("nav_path", 10);
+  odometry_publisher = node->create_publisher<nav_msgs::msg::Odometry> ("gnss_odometry", 1000);
 
-  ros::Subscriber gnss_pose_subscriber = nh.subscribe("/fix", 100, GNSSCallback);
+  auto gnss_pose_subscriber = node->create_subscription<chcnav::msg::HcInspvatzcb>("/fix", rclcpp::SensorDataQoS(), GNSSCallback);
 
-  ros::spin();
+  rclcpp::spin(node);
+  pose_publisher.reset();
+  broadcaster.reset();
+  stat_publisher.reset();
+  path_publisher.reset();
+  odometry_publisher.reset();
+  rclcpp::shutdown();
   return 0;
 }

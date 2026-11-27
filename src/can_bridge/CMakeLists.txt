@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.8)
+project(can_bridge)
+
+find_package(ament_cmake REQUIRED)
+find_package(Threads REQUIRED)
+set(dependencies can_msgs rclcpp geometry_msgs sensor_msgs tf2_geometry_msgs)
+foreach(dependency IN LISTS dependencies)
+  find_package(${dependency} REQUIRED)
+endforeach()
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+  set(driver "x86/linux_64")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86)$")
+  set(driver "x86/linux_32")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  set(driver "arm/64bit")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
+  set(driver "arm/32bit")
+else()
+  message(FATAL_ERROR "No bundled ControlCAN driver for ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+set(controlcan "${CMAKE_CURRENT_SOURCE_DIR}/lib/${driver}/libcontrolcan.so")
+
+add_executable(can_bridge_node
+  src/usb2can_node.cpp src/usb2can_core.cpp src/Msg.cpp src/MsgBase.cpp
+  src/MsgJD02.cpp src/MsgJD01.cpp src/MsgNWD.cpp)
+target_compile_features(can_bridge_node PRIVATE cxx_std_17)
+target_include_directories(can_bridge_node PRIVATE include)
+target_link_libraries(can_bridge_node "${controlcan}" Threads::Threads)
+ament_target_dependencies(can_bridge_node ${dependencies})
+set_target_properties(can_bridge_node PROPERTIES INSTALL_RPATH "$ORIGIN/..")
+
+install(TARGETS can_bridge_node DESTINATION lib/${PROJECT_NAME})
+install(FILES "${controlcan}" DESTINATION lib)
+install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch FILES_MATCHING PATTERN "*.launch.xml")
+ament_package()

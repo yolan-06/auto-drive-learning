@@ -3,7 +3,7 @@
 
 #include <OsqpEigen/OsqpEigen.h>
 #include <Eigen/Dense>
-#include <ros/ros.h>
+#include <rclcpp/rclcpp.hpp>
 #include <vector> // 用于 std::vector
 
 namespace mpc_tracker
@@ -12,7 +12,7 @@ namespace mpc_tracker
 class Mpc
 {
 public:
-    Mpc();
+    explicit Mpc(rclcpp::Node & node);
     ~Mpc() = default;
 
     /**
@@ -90,8 +90,8 @@ private:
     bool solver_initialized_; 
 
     // 内部辅助函数
-    void setWeightMatrices();
-    void setConstraints();
+    void setWeightMatrices(rclcpp::Node & node);
+    void setConstraints(rclcpp::Node & node);
 
     /**
      * @brief  构建 Hessian 矩阵 (对角线 Q, Q_f, R)

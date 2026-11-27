@@ -1,25 +1,25 @@
-#include <pure_pursuit/pure_pursuit_core.h>
+#include <pure_pursuit/new_pure_pursuit/pure_pursuit_core_new.h>
 #include <vector>
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include<visualization_msgs/Marker.h>
+#include<visualization_msgs/msg/marker.hpp>
 #include <cmath>
-#include <geometry_msgs/Quaternion.h>
-#include <nav_msgs/Path.h>
+#include <geometry_msgs/msg/quaternion.hpp>
+#include <nav_msgs/msg/path.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/convert.h>
 #include <tf2/LinearMath/Matrix3x3.h>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
-#include <visualization_msgs/MarkerArray.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 
 
 namespace waypoint_follower
 {
     // Constructor
     PurePursuitNode::PurePursuitNode()//定义纯跟踪节点类的构造函数的具体实现
-        : private_nh_("~")//给各成员变量赋初始值
+        : rclcpp::Node("pure_pursuit_new")//给各成员变量赋初始值
         , pp_()
         , LOOP_RATE_(30)
         , is_waypoint_set_(false)
@@ -49,45 +49,42 @@ namespace waypoint_follower
     void PurePursuitNode::initForROS()//初始化ROS函数的具体实现
     {
         // ros parameter settings
-        private_nh_.param("velocity_source", velocity_source_, 0);//对纯跟踪算法的一些配置参数进行赋值
-        private_nh_.param("is_linear_interpolation", is_linear_interpolation_, true);
-        private_nh_.param(
-            "publishes_for_steering_robot", publishes_for_steering_robot_, false);
-        private_nh_.param(
-            "add_virtual_end_waypoints", add_virtual_end_waypoints_, false);
-        private_nh_.param("const_lookahead_distance", const_lookahead_distance_, 4.0);
-        private_nh_.param("const_velocity", const_velocity_, 5.0);
-        private_nh_.param("lookahead_ratio", lookahead_distance_ratio_, 2.0);
-        private_nh_.param(
-            "minimum_lookahead_distance", minimum_lookahead_distance_, 6.0);
-        private_nh_.param("wheel_base", wheel_base_, 2.7);
+        velocity_source_ = declare_parameter("velocity_source", 1);//对纯跟踪算法的一些配置参数进行赋值
+        is_linear_interpolation_ = declare_parameter("is_linear_interpolation", true);
+        publishes_for_steering_robot_ = declare_parameter("publishes_for_steering_robot", false);
+        add_virtual_end_waypoints_ = declare_parameter("add_virtual_end_waypoints", false);
+        const_lookahead_distance_ = declare_parameter("const_lookahead_distance", 4.0);
+        const_velocity_ = declare_parameter("const_velocity", 5.0);
+        lookahead_distance_ratio_ = declare_parameter("lookahead_ratio", 2.0);
+        minimum_lookahead_distance_ = declare_parameter("minimum_lookahead_distance", 6.0);
+        wheel_base_ = declare_parameter("wheel_base", 2.7);
 
         // setup subscriber设置订阅者
-        sub1_ = nh_.subscribe("fixed_localpath", 10,
-            &PurePursuitNode::callbackFromWayPoints, this);
-        sub2_ = nh_.subscribe("gnss_pose", 10,
-            &PurePursuitNode::callbackFromCurrentPose, this);
+        sub1_ = create_subscription<nav_msgs::msg::Path>("fixed_localpath", rclcpp::SensorDataQoS(),
+            [this](nav_msgs::msg::Path::ConstSharedPtr msg) { callbackFromWayPoints(msg); });
+        sub2_ = create_subscription<geometry_msgs::msg::PoseStamped>("gnss_pose", rclcpp::SensorDataQoS(),
+            [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) { callbackFromCurrentPose(msg); });
         // sub3_ = nh_.subscribe("config/waypoint_follower", 10,
         //     &PurePursuitNode::callbackFromConfig, this);
         // sub4_ = nh_.subscribe("gnss_velocity", 10,
         //     &PurePursuitNode::callbackFromCurrentVelocity, this);
 
         // setup publisher设置发布者
-        pub1_ = nh_.advertise<geometry_msgs::TwistStamped>("twist_raw", 10);
-        // pub2_ = nh_.advertise<autoware_msgs::ControlCommandStamped>("ctrl_raw", 10);
-        pub11_ = nh_.advertise<visualization_msgs::Marker>("next_waypoint_mark", 0);
-        pub12_ = nh_.advertise<visualization_msgs::Marker>("next_target_mark", 0);
-        pub13_ = nh_.advertise<visualization_msgs::Marker>("search_circle_mark", 0);
+        pub1_ = create_publisher<geometry_msgs::msg::TwistStamped>("twist_raw", 10);
+        // pub2_ = create_publisher<autoware_msgs::ControlCommandStamped>("ctrl_raw", 10);
+        pub11_ = create_publisher<visualization_msgs::msg::Marker>("next_waypoint_mark", 10);
+        pub12_ = create_publisher<visualization_msgs::msg::Marker>("next_target_mark", 10);
+        pub13_ = create_publisher<visualization_msgs::msg::Marker>("search_circle_mark", 10);
         // debug tool
-        pub14_ = nh_.advertise<visualization_msgs::Marker>("line_point_mark", 0);
+        pub14_ = create_publisher<visualization_msgs::msg::Marker>("line_point_mark", 10);
         pub15_ =
-            nh_.advertise<visualization_msgs::Marker>("trajectory_circle_mark", 0);
-        // pub16_ = nh_.advertise<std_msgs::Float32>("angular_gravity", 0);
-        // pub17_ = nh_.advertise<std_msgs::Float32>("deviation_of_current_position", 0);
+            create_publisher<visualization_msgs::msg::Marker>("trajectory_circle_mark", 10);
+        // pub16_ = create_publisher<std_msgs::msg::Float32>("angular_gravity", 10);
+        // pub17_ = create_publisher<std_msgs::msg::Float32>("deviation_of_current_position", 10);
         pub18_ =
-            nh_.advertise<visualization_msgs::Marker>("expanded_waypoints_mark", 0);
-        pub19_ = nh_.advertise<visualization_msgs::Marker>("all_waypoints_mark", 0);
-        // // pub7_ = nh.advertise<std_msgs::Bool>("wf_stat", 0);
+            create_publisher<visualization_msgs::msg::Marker>("expanded_waypoints_mark", 10);
+        pub19_ = create_publisher<visualization_msgs::msg::Marker>("all_waypoints_mark", 10);
+        // // pub7_ = nh.advertise<std_msgs::msg::Bool>("wf_stat", 0);
     }
 
     void PurePursuitNode::run()
@@ -125,13 +122,13 @@ namespace waypoint_follower
         //     // std::cout << data.size() << std::endl;
         //     // std::cout << "3333333333333" << std::endl;
         //     for (int i = 0; i < data.size(); i++) { // 循环遍历所有行
-        //         geometry_msgs::Pose waypoint;
+        //         geometry_msgs::msg::Pose waypoint;
         //         waypoint.position.x = std::stod(data[i][0]);
         //         waypoint.position.y = std::stod(data[i][1]);
         //         waypoint.position.z = std::stod(data[i][2]);
         //         tf2::Quaternion quat;
         //         quat.setRPY(0, 0, std::stod(data[i][3]));
-        //         geometry_msgs::Quaternion quat_msg;
+        //         geometry_msgs::msg::Quaternion quat_msg;
         //         tf2::convert(quat, quat_msg);
         //         // cout << endl;
         //         waypoint.orientation = quat_msg;
@@ -147,20 +144,22 @@ namespace waypoint_follower
         //     pp_.setwatpoints(waypoints);
         //     is_waypoints_ready = true;
         // }
-        ros::Rate loop_rate(LOOP_RATE_);
+        rclcpp::Rate loop_rate(LOOP_RATE_);
+        rclcpp::executors::SingleThreadedExecutor executor;
+        executor.add_node(get_node_base_interface());
         // is_pose_set_ = true;
-        while (ros::ok())
+        while (rclcpp::ok())
         {
-            ros::spinOnce();
+            executor.spin_some();
             if (!is_pose_set_ || !is_waypoint_set_)//如果位置、路径点和速度三者中的任一变量没有设置则向终端发布警示信息
             {
-                ROS_WARN("Necessary topics are not subscribed yet ... ");//警示信息：必要话题至今任未订阅
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Waiting for fixed_localpath and gnss_pose");//警示信息：必要话题至今任未订阅
                 // std::cout << "waypoints.size()" << std::endl;
                 // for (int i = 0; i < waypoints.size(); i++)
                 // {
                 //     std::cout << waypoints[i].position.x << "---" << waypoints[i].position.y << "---" << waypoints[i].position.z << std::endl;
                 // }
-                // ROS_WARN(" ... ");//警示信息：必要话题至今任未订阅
+                // RCLCPP_WARN(rclcpp::get_logger("pure_pursuit_new"), " ... ");//警示信息：必要话题至今任未订阅
                 loop_rate.sleep();
                 continue;//跳出单次循环，忽略后面程序，直接进入下一次循环
             }
@@ -171,22 +170,22 @@ namespace waypoint_follower
             double kappa = 0;//初始化曲率
             bool can_get_curvature = pp_.canGetCurvature(&kappa);//判断是否可以正常获取曲率
             publishTwistStamped(can_get_curvature, kappa);//重点：调用发布速度指令函数
-            pub11_.publish(displayNextWaypoint(pp_.getPoseOfNextWaypoint()));//调用发布下一个路径点可视化函数
-            pub13_.publish(displaySearchRadius(
+            if (can_get_curvature) pub11_->publish(displayNextWaypoint(pp_.getPoseOfNextWaypoint()));//调用发布下一个路径点可视化函数
+            pub13_->publish(displaySearchRadius(
             pp_.getCurrentPose().position, pp_.getLookaheadDistance()));//调用发布搜索半径可视化函数
-            pub12_.publish(displayNextTarget(pp_.getPoseOfNextTarget()));//调用发布下一目标点可视化函数
-            pub15_.publish(displayTrajectoryCircle(
+            pub12_->publish(displayNextTarget(pp_.getPoseOfNextTarget()));//调用发布下一目标点可视化函数
+            pub15_->publish(displayTrajectoryCircle(
                 waypoint_follower::generateTrajectoryCircle(
                 pp_.getPoseOfNextTarget(), pp_.getCurrentPose())));//调用发布轨迹圆可视化函数
             if (add_virtual_end_waypoints_)//如果选择添加虚拟最终路径点
             {
-            pub18_.publish(
+            pub18_->publish(
                 displayExpandWaypoints(pp_.getCurrentWaypoints(), expand_size_));//则调用发布扩展路径点可视化函数
             }
-            pub19_.publish(displayallWaypoints(waypoints));
+            pub19_->publish(displayallWaypoints(waypoints));
             is_pose_set_ = false;
             is_velocity_set_ = false;
-            is_waypoint_set_ = false;
+
             //完成上述所有操作后将位姿、速度、路径点标志位置于false
 
             loop_rate.sleep();//程序挂起休眠一段时间，等待当前位姿、速度和路径点的更新
@@ -217,13 +216,13 @@ namespace waypoint_follower
     }
 
     void PurePursuitNode::callbackFromCurrentPose(//定义订阅整车当前位姿的回调函数具体实现方式
-    const geometry_msgs::PoseStampedConstPtr& msg)
+    const geometry_msgs::msg::PoseStamped::ConstSharedPtr& msg)
     {
         pp_.setCurrentPose(msg);
         is_pose_set_ = true;
     }
 
-    void PurePursuitNode::callbackFromWayPoints(const nav_msgs::Path::ConstPtr& msg)
+    void PurePursuitNode::callbackFromWayPoints(const nav_msgs::msg::Path::ConstSharedPtr& msg)
     {
         // 清空之前的路径点
         waypoints.clear();
@@ -236,19 +235,19 @@ namespace waypoint_follower
         }
 
         // 打印接收到的路径点数量
-        // ROS_INFO("Received %lu waypoints.", waypoints.size());
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "Received %lu waypoints.", waypoints.size());
         pp_.setwatpoints(waypoints);
-        is_waypoint_set_ = true;
+        is_waypoint_set_ = waypoints.size() >= 2;
     }
 
     void PurePursuitNode::publishTwistStamped(//发布速度指令函数
     const bool& can_get_curvature, const double& kappa) const
     {
-        geometry_msgs::TwistStamped ts;
-        ts.header.stamp = ros::Time::now();
+        geometry_msgs::msg::TwistStamped ts;
+        ts.header.stamp = now();
         ts.twist.linear.x = can_get_curvature ? computeCommandVelocity() : 0;//判断能否获得曲率，若能则计算命令速度，若不能则将速度置为0
         ts.twist.angular.z = can_get_curvature ? kappa * ts.twist.linear.x : 0;//判断能否获得曲率，若能则计算角速度，若不能则将角速度置为0
-        pub1_.publish(ts);//调用发布函数，将速度指令发布出去
+        pub1_->publish(ts);//调用发布函数，将速度指令发布出去
     }
 
 

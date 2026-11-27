@@ -130,14 +130,14 @@ int hc__msg_parser_scan(hc__msg_parser_t *parser, hc__msg_token_t *token)
         if (parser->buffer.pointer == parser->buffer.last)
         {
             memset((void *)parser->buffer.value, 0x00, parser->buffer.end);
-            parser->read_handler((void *)parser->buffer.value, parser->buffer.end, &parser->buffer.last, parser->parser_id);
             parser->buffer.pointer = 0;
-            // wait until at least one char read
-            while (parser->buffer.last <= 0)
+            do
             {
-                parser->read_handler((void *)parser->buffer.value, parser->buffer.end, &parser->buffer.last, parser->parser_id);
-                usleep(1000);
-            }  
+                if (parser->read_handler(parser->buffer.value, parser->buffer.end, &parser->buffer.last, parser->parser_id) < 0)
+                    return -1;
+                if (parser->buffer.last == 0)
+                    usleep(1000);
+            } while (parser->buffer.last == 0);
         }
 
         unsigned char c = ((unsigned char *)parser->buffer.value)[parser->buffer.pointer];

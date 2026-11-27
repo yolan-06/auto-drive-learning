@@ -1,90 +1,26 @@
-cmake_minimum_required(VERSION 3.0.2)
+cmake_minimum_required(VERSION 3.16)
 project(rviz_satellite)
+find_package(ament_cmake REQUIRED)
+find_package(Qt5 REQUIRED COMPONENTS Core Gui Network)
+set(dependencies rclcpp rviz_common rviz_default_plugins rviz_rendering sensor_msgs
+  geometry_msgs pluginlib tf2_ros tf2_geometry_msgs)
+foreach(dependency IN LISTS dependencies)
+  find_package(${dependency} REQUIRED)
+endforeach()
+find_path(GeographicLib_INCLUDE_DIR GeographicLib/UTMUPS.hpp REQUIRED)
+find_library(GeographicLib_LIBRARY Geographic REQUIRED)
 
-find_package(catkin REQUIRED
-  COMPONENTS
-    roscpp
-    rviz
-    sensor_msgs
-    tf2
-    tf2_geometry_msgs
-)
-
-catkin_package(
-  CATKIN_DEPENDS
-    roscpp
-    rviz
-    sensor_msgs
-    tf2
-)
-
-find_package(Qt5 ${rviz_QT_VERSION} EXACT REQUIRED Core Gui Network REQUIRED)
-set(QT_LIBRARIES Qt5::Core Qt5::Gui Qt5::Network)
-
-# Ubuntu libgeographic-dev package installs into non-standard location
-set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH};/usr/share/cmake/geographiclib")
-find_package(GeographicLib REQUIRED)
-
-
-## BUILD ##
-
-set(${PROJECT_NAME}_SOURCES
-  src/aerialmap_display.cpp
-  src/ogre_tile.cpp
-  src/position_reference_property.cpp
-  src/tile_id.cpp
-)
-
-set(${PROJECT_NAME}_HEADERS
-  src/aerialmap_display.h
-  src/detail/tile_downloader.h
-  src/position_reference_property.h
-)
-
-# invoke MOC and UI/ include Qt headers/ link Qt libraries - alternatively, see CMAKE_AUTOMOC
-qt5_wrap_cpp(${PROJECT_NAME}_MOC_FILES ${${PROJECT_NAME}_HEADERS})
-
-set(PROJECT_SOURCE_FILES
-  ${${PROJECT_NAME}_SOURCES}
-  ${${PROJECT_NAME}_MOC_FILES}
-)
-
-include_directories(
-  src
-  ${catkin_INCLUDE_DIRS}
-)
-
-add_library(
-  ${PROJECT_NAME}
-  ${PROJECT_SOURCE_FILES}
-)
-
-# set compiler options and inject version of software (see tile_downloader.h)
-# rviz_satellite_VERSION is defined via catkin and is read from the package.xml
-target_compile_options(
-  ${PROJECT_NAME}
-  PUBLIC
-  -Wall -Wunused -std=c++11 "-DRVIZ_SATELLITE_VERSION=\"${rviz_satellite_VERSION}\""
-)
-
-target_link_libraries(
-  ${PROJECT_NAME}
-  ${QT_LIBRARIES}
-  ${catkin_LIBRARIES}
-  ${GeographicLib_LIBRARIES}
-)
-
-
-## INSTALL ##
-
-install(TARGETS
-  ${PROJECT_NAME}
-  ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-  LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-  RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-)
-
-install(FILES
-  plugin_description.xml
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
-)
+add_library(${PROJECT_NAME} SHARED src/aerialmap_display.cpp src/ogre_tile.cpp
+  src/position_reference_property.cpp src/tile_id.cpp src/detail/tile_downloader.h)
+set_target_properties(${PROJECT_NAME} PROPERTIES AUTOMOC ON INSTALL_RPATH_USE_LINK_PATH TRUE)
+target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)
+target_compile_definitions(${PROJECT_NAME} PRIVATE RVIZ_SATELLITE_VERSION="${${PROJECT_NAME}_VERSION}")
+target_include_directories(${PROJECT_NAME} PRIVATE src "${GeographicLib_INCLUDE_DIR}")
+target_link_libraries(${PROJECT_NAME} Qt5::Core Qt5::Gui Qt5::Network "${GeographicLib_LIBRARY}")
+ament_target_dependencies(${PROJECT_NAME} ${dependencies})
+pluginlib_export_plugin_description_file(rviz_common plugin_description.xml)
+install(TARGETS ${PROJECT_NAME} LIBRARY DESTINATION lib)
+install(PROGRAMS scripts/publish_demo_fix.py DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch
+  FILES_MATCHING PATTERN "*.launch.xml" PATTERN "*.rviz" PATTERN "*.gps")
+ament_package()

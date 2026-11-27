@@ -1,19 +1,17 @@
-#include "ros/ros.h"
-//#include "geometry_msgs/TwistStamped.h"
-#include "geometry_msgs/Twist.h"
-#include "autoware_msgs/VehicleCmd.h"
+#include <geometry_msgs/msg/twist_stamped.hpp>
+#include <rclcpp/rclcpp.hpp>
 
-void domsgto(const autoware_msgs::VehicleCmd::ConstPtr &p)
+int main(int argc, char ** argv)
 {
-    ROS_INFO("%.2f,%.2f",p->twist_cmd.twist.linear.x,p->twist_cmd.twist.angular.z);
-}
-
-int main(int argc, char *argv[])
-{
-    setlocale(LC_ALL,"");
-    ros::init(argc,argv,"sub");
-    ros::NodeHandle nh;
-    ros::Subscriber sub = nh.subscribe<autoware_msgs::VehicleCmd>("/vehicle_cmd",1000,domsgto);
-    ros::spin();
+    rclcpp::init(argc, argv);
+    auto node = rclcpp::Node::make_shared("vehicle_command_monitor");
+    const auto logger = node->get_logger();
+    auto subscription = node->create_subscription<geometry_msgs::msg::TwistStamped>(
+        "twist_raw", rclcpp::SensorDataQoS(),
+        [logger](geometry_msgs::msg::TwistStamped::ConstSharedPtr message) {
+            RCLCPP_INFO(logger, "%.2f,%.2f", message->twist.linear.x, message->twist.angular.z);
+        });
+    rclcpp::spin(node);
+    rclcpp::shutdown();
     return 0;
 }

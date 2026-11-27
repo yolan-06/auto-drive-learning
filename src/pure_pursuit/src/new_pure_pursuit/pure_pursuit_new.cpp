@@ -1,10 +1,8 @@
-#include <pure_pursuit/pure_pursuit.h>
+#include <pure_pursuit/new_pure_pursuit/pure_pursuit_new.h>
 #include <tf2_eigen/tf2_eigen.h>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-#include <tf/transform_broadcaster.h>
-#include <tf/transform_listener.h>
-#include <tf/transform_datatypes.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2/utils.h>
 
 namespace waypoint_follower
@@ -26,37 +24,37 @@ namespace waypoint_follower
     {
     }
 
-    tf::Vector3 point2vector1(geometry_msgs::Point point)
+    tf2::Vector3 point2vector1(geometry_msgs::msg::Point point)
     {
-        tf::Vector3 vector(point.x, point.y, point.z);
+        tf2::Vector3 vector(point.x, point.y, point.z);
         return vector;
     }
 
-    double getPlaneDistance1(geometry_msgs::Point target1, geometry_msgs::Point target2)
+    double getPlaneDistance1(geometry_msgs::msg::Point target1, geometry_msgs::msg::Point target2)
     {
-        tf::Vector3 v1 = point2vector1(target1);
+        tf2::Vector3 v1 = point2vector1(target1);
         v1.setZ(0);
-        tf::Vector3 v2 = point2vector1(target2);
+        tf2::Vector3 v2 = point2vector1(target2);
         v2.setZ(0);
-        return tf::tfDistance(v1, v2);
+        return tf2::tf2Distance(v1, v2);
     }
 
-    geometry_msgs::Point calcRelativeCoordinate1(geometry_msgs::Point point_msg, geometry_msgs::Pose current_pose)
+    geometry_msgs::msg::Point calcRelativeCoordinate1(geometry_msgs::msg::Point point_msg, geometry_msgs::msg::Pose current_pose)
     {
-        tf::Transform inverse;
-        tf::poseMsgToTF(current_pose, inverse);
-        tf::Transform transform = inverse.inverse();
+        tf2::Transform inverse;
+        tf2::fromMsg(current_pose, inverse);
+        tf2::Transform transform = inverse.inverse();
 
-        tf::Point p;
-        pointMsgToTF(point_msg, p);
-        tf::Point tf_p = transform * p;
-        geometry_msgs::Point tf_point_msg;
-        pointTFToMsg(tf_p, tf_point_msg);
+        tf2::Vector3 p;
+        tf2::fromMsg(point_msg, p);
+        tf2::Vector3 tf_p = transform * p;
+        geometry_msgs::msg::Point tf_point_msg;
+        tf2::toMsg(tf_p, tf_point_msg);
 
         return tf_point_msg;
     }
 
-    bool getLinearEquation(geometry_msgs::Point start, geometry_msgs::Point end, double *a, double *b, double *c)
+    bool getLinearEquation(geometry_msgs::msg::Point start, geometry_msgs::msg::Point end, double *a, double *b, double *c)
     {
         // (x1, y1) = (start.x, star.y), (x2, y2) = (end.x, end.y)
         double sub_x = std::fabs(start.x - end.x);
@@ -65,7 +63,7 @@ namespace waypoint_follower
 
         if (sub_x < error && sub_y < error)
         {
-            // ROS_INFO("two points are the same point!!");
+            // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "two points are the same point!!");
             return false;
         }
 
@@ -76,7 +74,7 @@ namespace waypoint_follower
         return true;
     }
 
-    double getDistanceBetweenLineAndPoint(geometry_msgs::Point point, double a, double b, double c)
+    double getDistanceBetweenLineAndPoint(geometry_msgs::msg::Point point, double a, double b, double c)
     {
         double d = std::fabs(a * point.x + b * point.y + c) / std::sqrt(std::pow(a, 2) + std::pow(b, 2));
 
@@ -88,16 +86,16 @@ namespace waypoint_follower
         return _angle / 180.0 * M_PI;
     }
 
-    tf::Vector3 rotateUnitVector(tf::Vector3 unit_vector, double degree)
+    tf2::Vector3 rotateUnitVector(tf2::Vector3 unit_vector, double degree)
     {
-        tf::Vector3 w1(cos(deg2rad(degree)) * unit_vector.getX() - sin(deg2rad(degree)) * unit_vector.getY(),
+        tf2::Vector3 w1(cos(deg2rad(degree)) * unit_vector.getX() - sin(deg2rad(degree)) * unit_vector.getY(),
                         sin(deg2rad(degree)) * unit_vector.getX() + cos(deg2rad(degree)) * unit_vector.getY(), 0);
-        tf::Vector3 unit_w1 = w1.normalize();
+        tf2::Vector3 unit_w1 = w1.normalize();
 
         return unit_w1;
     }
 
-    double PurePursuit::calcCurvature(geometry_msgs::Point target) const//计算曲率
+    double PurePursuit::calcCurvature(geometry_msgs::msg::Point target) const//计算曲率
     {
         double kappa;
         double denominator = pow(getPlaneDistance1(target, current_pose_.position), 2);
@@ -118,12 +116,12 @@ namespace waypoint_follower
             kappa = -KAPPA_MIN_;
         }
     }
-        ROS_INFO("kappa : %lf", kappa);
+        RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "kappa : %lf", kappa);
         return kappa;
     }
 
     bool PurePursuit::interpolateNextTarget(//通过线性插值获得下一目标跟踪点
-    int next_waypoint, geometry_msgs::Point* next_target) const
+    int next_waypoint, geometry_msgs::msg::Point* next_target) const
     {
         double ERROR = pow(10, -5);  // 0.00001
 
@@ -137,10 +135,10 @@ namespace waypoint_follower
 
 
 
-        geometry_msgs::Point zero_p;
-        geometry_msgs::Point end =
+        geometry_msgs::msg::Point zero_p;
+        geometry_msgs::msg::Point end =
             waypoints2.at(next_waypoint).position;
-        geometry_msgs::Point start =
+        geometry_msgs::msg::Point start =
             waypoints2.at(next_waypoint - 1).position;
 
         // let the linear equation be "ax + by + c = 0"
@@ -152,7 +150,7 @@ namespace waypoint_follower
         double get_linear_flag = getLinearEquation(start, end, &a, &b, &c);
         if (!get_linear_flag)
             // std::cout << "start and end is the same" << std::endl;
-            // ROS_INFO_STREAM("start and end is the same");
+            // RCLCPP_INFO_STREAM(rclcpp::get_logger("pure_pursuit_new"), "start and end is the same");
             return false;
 
         // let the center of circle be "(x0,y0)", in my code ,
@@ -164,57 +162,57 @@ namespace waypoint_follower
         //          √( a~2 + b~2)
         double d = getDistanceBetweenLineAndPoint(current_pose_.position, a, b, c);
 
-        // ROS_INFO("a : %lf ", a);
-        // ROS_INFO("b : %lf ", b);
-        // ROS_INFO("c : %lf ", c);
-        // ROS_INFO("distance : %lf ", d);
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "a : %lf ", a);
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "b : %lf ", b);
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "c : %lf ", c);
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "distance : %lf ", d);
 
         if (d > search_radius)
             // std::cout << "d > search_radius" << std::endl;
-            // ROS_INFO_STREAM("d > search_radius");
+            // RCLCPP_INFO_STREAM(rclcpp::get_logger("pure_pursuit_new"), "d > search_radius");
             return false;
 
         // unit vector of point 'start' to point 'end'
-        tf::Vector3 v((end.x - start.x), (end.y - start.y), 0);
-        tf::Vector3 unit_v = v.normalize();
+        tf2::Vector3 v((end.x - start.x), (end.y - start.y), 0);
+        tf2::Vector3 unit_v = v.normalize();
 
         // normal unit vectors of v
         // rotate to counter clockwise 90 degree
-        tf::Vector3 unit_w1 = rotateUnitVector(unit_v, 90);
+        tf2::Vector3 unit_w1 = rotateUnitVector(unit_v, 90);
         // rotate to counter clockwise 90 degree
-        tf::Vector3 unit_w2 = rotateUnitVector(unit_v, -90);
+        tf2::Vector3 unit_w2 = rotateUnitVector(unit_v, -90);
 
         // the foot of a perpendicular line
-        geometry_msgs::Point h1;
+        geometry_msgs::msg::Point h1;
         h1.x = current_pose_.position.x + d * unit_w1.getX();
         h1.y = current_pose_.position.y + d * unit_w1.getY();
         h1.z = current_pose_.position.z;
 
-        geometry_msgs::Point h2;
+        geometry_msgs::msg::Point h2;
         h2.x = current_pose_.position.x + d * unit_w2.getX();
         h2.y = current_pose_.position.y + d * unit_w2.getY();
         h2.z = current_pose_.position.z;
 
-        // ROS_INFO("error : %lf", error);
-        // ROS_INFO("whether h1 on line : %lf", h1.y - (slope * h1.x + intercept));
-        // ROS_INFO("whether h2 on line : %lf", h2.y - (slope * h2.x + intercept));
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "error : %lf", error);
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "whether h1 on line : %lf", h1.y - (slope * h1.x + intercept));
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "whether h2 on line : %lf", h2.y - (slope * h2.x + intercept));
 
         // check which of two foot of a perpendicular line is on the line equation
-        geometry_msgs::Point h;
+        geometry_msgs::msg::Point h;
         if (fabs(a * h1.x + b * h1.y + c) < ERROR)
         {
             h = h1;
-            //   ROS_INFO("use h1");
+            //   RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "use h1");
         }
         else if (fabs(a * h2.x + b * h2.y + c) < ERROR)
         {
-            //   ROS_INFO("use h2");
+            //   RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "use h2");
             h = h2;
         }
         else
         {
             // std::cout << "h_point error" << std::endl;
-            // ROS_INFO_STREAM("h_point error");
+            // RCLCPP_INFO_STREAM(rclcpp::get_logger("pure_pursuit_new"), "h_point error");
             return false;
         }
 
@@ -230,39 +228,39 @@ namespace waypoint_follower
             // if there are two intersection
             // get intersection in front of vehicle
             double s = sqrt(pow(search_radius, 2) - pow(d, 2));
-            geometry_msgs::Point target1;
+            geometry_msgs::msg::Point target1;
             target1.x = h.x + s * unit_v.getX();
             target1.y = h.y + s * unit_v.getY();
             target1.z = current_pose_.position.z;
 
-            geometry_msgs::Point target2;
+            geometry_msgs::msg::Point target2;
             target2.x = h.x - s * unit_v.getX();
             target2.y = h.y - s * unit_v.getY();
             target2.z = current_pose_.position.z;
 
-            // ROS_INFO("target1 : ( %lf , %lf , %lf)", target1.x, target1.y, target1.z);
-            // ROS_INFO("target2 : ( %lf , %lf , %lf)", target2.x, target2.y, target2.z);
+            // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "target1 : ( %lf , %lf , %lf)", target1.x, target1.y, target1.z);
+            // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "target2 : ( %lf , %lf , %lf)", target2.x, target2.y, target2.z);
             // displayLinePoint(a, b, c, target1, target2, h);  // debug tool
 
             // check intersection is between end and start
             double interval = getPlaneDistance1(end, start);
             if (getPlaneDistance1(target1, end) < interval)
             {
-                // ROS_INFO("result : target1");
+                // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "result : target1");
                 *next_target = target1;
                 return true;
             }
             else if (getPlaneDistance1(target2, end) < interval)
             {
-                // ROS_INFO("result : target2");
+                // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "result : target2");
                 *next_target = target2;
                 return true;
             }
             else
             {
-                // ROS_INFO("result : false ");
+                // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "result : false ");
                 // std::cout << "can find target" << std::endl;
-                ROS_INFO_STREAM("can find target");
+                RCLCPP_INFO_STREAM(rclcpp::get_logger("pure_pursuit_new"), "can find target");
                 return false;
             }
         }
@@ -271,8 +269,8 @@ namespace waypoint_follower
     void PurePursuit::getNextWaypoint()//获取下一路径点
     {
         int path_size = static_cast<int>(waypoints2.size());//获得当前路径点个数
-        static int j = 0;
-        static int k = 0;
+        int j = 0;
+        int k = 0;
 
         // if waypoints are not given, do nothing.
         if (path_size == 0)//判断当前有无路径点，若无则将下一路径点索引置为-1
@@ -287,7 +285,7 @@ namespace waypoint_follower
             // if search waypoint is the last
             if (i == (path_size - 1) && k == 0)//当查询到最终路径点时，将下一路径点索引置为最终路径点索引
             {
-                ROS_INFO("search waypoint is the last");
+                RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "search waypoint is the last");
                 next_waypoint_number_ = i;
                 k++;
                 return;
@@ -311,7 +309,7 @@ namespace waypoint_follower
             //     next_waypoint_number_ = path_size - 1;
             //     return;
             // }
-            // ROS_INFO(i);
+            // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), i);
 
         }
 
@@ -327,7 +325,7 @@ namespace waypoint_follower
         // std::cout << "*************" << next_waypoint_number_ << "*****************" << std::endl;
         if (next_waypoint_number_ == -1)
         {
-            ROS_INFO("lost next waypoint");
+            RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "lost next waypoint");
             return false;
         }
         // check whether curvature is valid or not
@@ -363,11 +361,11 @@ namespace waypoint_follower
         {
             // std::cout << "++++++++++++++++++++++++++++++++" << std::endl;
             // next_target_position_ = waypoints2.at(next_waypoint_number_).position;
-            ROS_INFO_STREAM("lost target! ");
+            RCLCPP_INFO_STREAM(rclcpp::get_logger("pure_pursuit_new"), "lost target! ");
             return false;//返回不能正确计算曲率的信息
         }
 
-        // ROS_INFO("next_target : ( %lf , %lf , %lf)",
+        // RCLCPP_INFO(rclcpp::get_logger("pure_pursuit_new"), "next_target : ( %lf , %lf , %lf)",
         //  next_target.x, next_target.y,next_target.z);
 
         *output_kappa = calcCurvature(next_target_position_);//利用线性插值获得下一目标位姿，计算曲率，并返回能够正确计算曲率的信息

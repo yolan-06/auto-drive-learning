@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<launch>
+    <arg name="port" default="/dev/ttyUSB0"/>
+    <arg name="baudrate" default="460800"/>
+    <arg name="username" default=""/>
+    <arg name="password" default=""/>
+    <arg name="snkey" default=""/>
+    <arg name="app_id" default=""/>
+    <group>
+      <push-ros-namespace namespace="chcnav"/>
+
+        <!-- hc_msg_parser_launch_node  -->
+        <node pkg="chcnav" exec="hc_msg_parser_launch_node" name="c_rs232" output="screen">
+            <!-- serial settings -->
+            <param name="type" value="serial"/>
+            <param name="rate" value="1000"/>
+            <param name="port" value="$(var port)" type="str"/>
+            <param name="baudrate" value="$(var baudrate)" type="int"/>
+            <!-- serial settings end -->
+        </node>
+
+        <!-- hc_cgi_protocol_process_node -->
+        <node pkg="chcnav" exec="hc_cgi_protocol_process_node" name="hc_topic_driver" output="screen"/>
+
+        <!-- ntrip_server -->
+        <node pkg="chcnav" exec="ntrip_server_launch_node" name="ntrip_server" output="screen">
+            <param name="frame_id" value="c_rs232"/>
+
+            <param name="login_type" value="user_password"/>
+
+            <param name="username" value="$(var username)" type="str"/>
+            <param name="password" value="$(var password)" type="str"/>
+            <param name="snkey" value="$(var snkey)" type="str"/>
+            <param name="app_id" value="$(var app_id)" type="str"/>
+
+            <param name="coordinate" value="CGCS2000"/>
+
+            <remap from="/chcnav/ntrip_server/differential_data" to="/chcnav/c_rs232/write"/>
+            <remap from="/chcnav/ntrip_server/ntrip_source" to="/chcnav/nmea_sentence"/>
+        </node>
+    </group>
+</launch>
+

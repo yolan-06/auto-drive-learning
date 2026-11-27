@@ -1,0 +1,10 @@
+<launch>
+  <arg name="rviz" default="true"/>
+  <node pkg="rviz_satellite" exec="publish_demo_fix.py"/>
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="demo_base_tf"
+        args="--x 100 --y 200 --z 5 --yaw 0.3 --frame-id map --child-frame-id base_link"/>
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="demo_utm_tf"
+        args="--x 483676.073 --y 4422149.429 --z -35.551 --frame-id utm --child-frame-id map"/>
+  <node if="$(var rviz)" pkg="rviz2" exec="rviz2"
+        args="-d $(find-pkg-share rviz_satellite)/launch/demo_utm_reference.rviz"/>
+</launch>

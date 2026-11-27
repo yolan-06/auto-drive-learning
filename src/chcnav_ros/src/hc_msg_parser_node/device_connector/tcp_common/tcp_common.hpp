@@ -23,7 +23,7 @@ private:
     int status = -1;                // 连接状态。 -1 未连接，1 已连接
     std::string host;               // ip
     int port;                       // 端口号
-    int socketfd;                   // socket fd
+    int socketfd = -1;              // socket fd
     struct sockaddr_in client_addr; // 客户端信息结构体
 
 public:
@@ -44,11 +44,14 @@ public:
 
         // 建立套接字
         this->socketfd = socket(AF_INET, SOCK_STREAM, 0);
+        if (this->socketfd < 0)
+            return -1;
 
-        int ret = ::connect(this->socketfd, (struct sockaddr *)&this->client_addr, sizeof(struct sockaddr_in));
-        if (ret < 0)
+        const timeval timeout{1, 0};
+        if (setsockopt(this->socketfd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0 ||
+            ::connect(this->socketfd, (struct sockaddr *)&this->client_addr, sizeof(this->client_addr)) < 0)
         {
-            this->status = -1;
+            this->disconnect();
             fprintf(stderr, "tcp connect fail!\n");
             return -1;
         }
@@ -66,14 +69,14 @@ public:
     {
         if(status != 1)
         {
-            while(1)
+            while (rclcpp::ok())
             {
                 if(connect() == 0)
                 {
-                    ROS_INFO("tcp socket reconnect success");
+                    RCLCPP_INFO(rclcpp::get_logger("chcnav"), "tcp socket reconnect success");
                     break;
                 }
-                ROS_ERROR("tcp socket reconnect fail!");
+                RCLCPP_ERROR(rclcpp::get_logger("chcnav"), "tcp socket reconnect fail!");
                 usleep(3 * 1000 * 1000);
             }
         }
@@ -81,14 +84,16 @@ public:
 
     int write(char *data, unsigned int len)
     {
-        while (this->status != 1)
+        while (rclcpp::ok() && this->status != 1)
         {
             fprintf(stderr, "tcp disconnect, reconnect!\n");
             this->connect();
             sleep(1);
         }
 
-        int write_bytes = ::write(this->socketfd, data, len);
+        if (!rclcpp::ok())
+            return -1;
+        int write_bytes = send(this->socketfd, data, len, MSG_NOSIGNAL);
         if (write_bytes == -1)
         {
             printf("socker [%d] send failed\n", this->socketfd);
@@ -101,26 +106,21 @@ public:
 
     int read(char *data, unsigned int maxsize)
     {
-        while (this->status != 1)
+        while (rclcpp::ok() && this->status != 1)
         {
             fprintf(stderr, "tcp disconnect, reconnect!\n");
             this->connect();
             sleep(1);
         }
 
+        if (!rclcpp::ok())
+            return -1;
         int read_bytes = ::read(this->socketfd, data, maxsize);
         if (read_bytes <= 0)
         {
-            if (errno == EWOULDBLOCK) // nothing sended by client sock
-            {
-                errno = 0;
-            }
-            else
-            {
-                printf("socker [%d] read failed\n", this->socketfd);
-                this->disconnect();
-                return -1;
-            }
+            if (read_bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+                return 0;
+            this->disconnect();
         }
 
         return read_bytes;
@@ -128,7 +128,9 @@ public:
 
     int disconnect(void)
     {
-        close(socketfd);
+        if (socketfd >= 0)
+            close(socketfd);
+        socketfd = -1;
         this->status = -1;
 
         return 0;

@@ -14,7 +14,7 @@ limitations under the License. */
 
 #pragma once
 
-#include "rviz/properties/tf_frame_property.h"
+#include "rviz_common/properties/tf_frame_property.hpp"
 
 #include "position_reference.h"
 
@@ -24,13 +24,13 @@ namespace rviz
 /**
  * RViz property that allows selecting a position reference (either NavSatFix messages or a TF frame).
  */
-class RVIZ_EXPORT PositionReferenceProperty : public TfFrameProperty
+class PositionReferenceProperty : public rviz_common::properties::TfFrameProperty
 {
   Q_OBJECT
 public:
   explicit PositionReferenceProperty(
       const QString& name = QString(), const QString& default_value = QString(), const QString& description = QString(),
-      Property* parent = nullptr, FrameManager* frame_manager = nullptr, const char* changed_slot = nullptr,
+      rviz_common::properties::Property* parent = nullptr, rviz_common::FrameManager* frame_manager = nullptr, const char* changed_slot = nullptr,
       QObject* receiver = nullptr);
   
   QString getFrame() const;

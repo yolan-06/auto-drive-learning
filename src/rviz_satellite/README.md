@@ -4,10 +4,7 @@ Plugin for rviz for displaying satellite maps loaded from the internet.
 
 ![Alt text](.screenshot.png?raw=true "Example Image")
 
-In the near future this plugin will not add support for ROS 2.
-For an unofficial ROS 2 fork see [blacksoul000/rviz_satellite](https://github.com/blacksoul000/rviz_satellite/tree/dashing).
-
-In order to use rviz_satellite, add this package to your catkin workspace.
+The plugin is built with `ament_cmake` and loaded by RViz2.
 
 ## Demo
 
@@ -15,7 +12,7 @@ The package contains a launch file for demonstration purposes.
 Use it to verify your installation and to get started:
 
 ```
-roslaunch rviz_satellite demo.launch
+ros2 launch rviz_satellite demo.launch.xml
 ```
 
 The launch file will fake a GPS position in Philadelphia, USA and display [Wikimedia Maps](https://maps.wikimedia.org) nearby.
@@ -23,13 +20,13 @@ You can edit the longitude and latitude values in `launch/demo.gps` to change th
 
 Check the Usage section below to learn how to use the position of your robot and a satellite map.
 
-See demo file `launch/demo_utm.launch` for an example of using this plugin in the `UTM frame` mode (see below).
+See demo file `launch/demo_utm.launch.xml` for an example of using this plugin in the `UTM frame` mode (see below).
 
 ## Usage
 
-Add an instance of `AerialMapDisplay` to your rviz config.
+Add an instance of `AerialMapDisplay` to your RViz2 config.
 
-The `Topic` field must point to a publisher of `sensor_msgs/NavSatFix`.
+The `Topic` field must point to a publisher of `sensor_msgs/msg/NavSatFix`.
 
 Map tiles will be cached to `$HOME/.cache/rviz_satellite`.
 At present the cache does not expire automatically - you should delete the files in the folder if you want the images to be reloaded.

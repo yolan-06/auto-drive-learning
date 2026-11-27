@@ -1,75 +1,28 @@
-cmake_minimum_required(VERSION 3.0.2)
+cmake_minimum_required(VERSION 3.8)
 project(gnss_localizer)
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
+set(dependencies chcnav geometry_msgs message_filters nav_msgs rclcpp sensor_msgs std_msgs tf2_geometry_msgs tf2_ros)
+foreach(dependency IN LISTS dependencies)
+  find_package(${dependency} REQUIRED)
+endforeach()
 
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++14")
-
-find_package(Eigen3  REQUIRED)
-
-find_package(catkin REQUIRED COMPONENTS
-  geometry_msgs
-  roscpp
-  std_msgs
-  tf
-  message_generation
-  message_filters
-)
-
-# Add GeographicLib.
 add_subdirectory(third_party/GeographicLib)
+function(add_localizer name source)
+  add_executable(${name} src/${source}.cpp)
+  target_compile_features(${name} PRIVATE cxx_std_17)
+  target_include_directories(${name} PRIVATE include third_party/GeographicLib/include)
+  target_link_libraries(${name} Eigen3::Eigen libGeographiccc)
+  ament_target_dependencies(${name} ${dependencies})
+  install(TARGETS ${name} DESTINATION lib/${PROJECT_NAME})
+endfunction()
 
-add_message_files(
-  FILES
-  hcinspvatzcb.msg
-)
-
-generate_messages(
-  DEPENDENCIES
-  std_msgs
-  geometry_msgs
-)
-
-catkin_package(
-#  INCLUDE_DIRS include
-#  LIBRARIES gnss_localizer
-#  CATKIN_DEPENDS geometry_msgs roscpp std_msgs tf
-#  DEPENDS system_lib
-  CATKIN_DEPENDS geometry_msgs roscpp rospy std_msgs turtlesim message_runtime
-)
-
-###########
-## Build ##
-###########
-
-include_directories(
-  include
-  ${catkin_INCLUDE_DIRS}
-  ${EIGEN3_INCLUDE_DIR}
-  third_party/GeographicLib/include
-)
-
-add_executable(gnss_localizer
-	src/main_fix_none.cpp
-)
-
-target_link_libraries(gnss_localizer
-  ${catkin_LIBRARIES}
-	${EIGEN3_LIBS}
-  libGeographiccc
-)
-
-add_executable(gnss_localizer_trans
-	src/main_dev_02.cpp
-)
-
-target_link_libraries(gnss_localizer_trans
-  ${catkin_LIBRARIES}
-	${EIGEN3_LIBS}
-  libGeographiccc
-)
-
-set(CMAKE_CXX_STANDARD 11)
-
-#############
-## Install ##
-#############
-
+add_localizer(gnss_localizer main_fix_none)
+add_localizer(gnss_localizer_trans main_dev_02)
+add_localizer(gnss_localizer_calibrated main_dev_trans)
+add_localizer(gnss_localizer_fix_trans main_fix_trans)
+add_localizer(gnss_localizer_pvt main)
+add_localizer(gnss_localizer_fused main_new)
+install(PROGRAMS scripts/path_client_copy.py DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch FILES_MATCHING PATTERN "*.launch.xml")
+ament_package()

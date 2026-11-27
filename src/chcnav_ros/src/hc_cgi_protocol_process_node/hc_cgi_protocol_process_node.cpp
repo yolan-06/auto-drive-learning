@@ -1,63 +1,92 @@
-#include "ros/ros.h"
+#include <rclcpp/rclcpp.hpp>
+#include <cmath>
+#include <limits>
 
-#include "chcnav/hc_sentence.h"
-#include "chcnav/hcinspvatzcb.h"
-#include "chcnav/hcrawimub.h"
+#include <chcnav/msg/hc_sentence.hpp>
+#include <chcnav/msg/hc_inspvatzcb.hpp>
+#include <chcnav/msg/hc_rawimub.hpp>
 #include "hc_cgi_protocol.h"
 
-static ros::Publisher gs_devpvt_pub;
-static ros::Publisher gs_devimu_pub;
+static rclcpp::Publisher<chcnav::msg::HcInspvatzcb>::SharedPtr gs_devpvt_pub;
+static rclcpp::Publisher<chcnav::msg::HcRawimub>::SharedPtr gs_devimu_pub;
 
 static unsigned int g_leaps = 18;
+
+static bool assign_gps_stamp(
+    builtin_interfaces::msg::Time & stamp, uint16_t week, double seconds, unsigned leaps)
+{
+    constexpr int64_t seconds_per_week = 604800;
+    constexpr int64_t ns_per_second = 1000000000;
+    constexpr int64_t gps_epoch = 315964800;
+    if (!std::isfinite(seconds) || seconds < 0.0 || seconds >= seconds_per_week) {
+        return false;
+    }
+    const auto base = int64_t{week} * seconds_per_week + gps_epoch - leaps;
+    if (base < 0 || base > std::numeric_limits<int32_t>::max()) {
+        return false;
+    }
+    const auto nanos = base * ns_per_second + std::llround(seconds * ns_per_second);
+    if (nanos < 0 || nanos / ns_per_second > std::numeric_limits<int32_t>::max()) {
+        return false;
+    }
+    stamp.sec = static_cast<int32_t>(nanos / ns_per_second);
+    stamp.nanosec = static_cast<uint32_t>(nanos % ns_per_second);
+    return true;
+}
+
 
 /**
  * @brief 处理华测协议的回调函数
  *
  * @param msg 接收到的数据
  * */
-static void hc_sentence_callback(const chcnav::hc_sentence::ConstPtr &msg);
+static void hc_sentence_callback(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
 
 int main(int argc, char **argv)
 {
-    ros::init(argc, argv, "hc_cgi_protocol_process_node");
+    rclcpp::init(argc, argv);
+    auto node = rclcpp::Node::make_shared("hc_cgi_protocol_process_node");
 
-    ros::NodeHandle nh;
-    ros::NodeHandle private_nh("~");
 
-    ros::Subscriber serial_suber = nh.subscribe("hc_sentence", 1000, hc_sentence_callback);
 
-    gs_devpvt_pub = nh.advertise<chcnav::hcinspvatzcb>("devpvt", 1000);
-    gs_devimu_pub = nh.advertise<chcnav::hcrawimub>("devimu", 1000);
+    auto serial_suber = node->create_subscription<chcnav::msg::HcSentence>("hc_sentence", 1000, hc_sentence_callback);
 
-    ros::spin();
+    gs_devpvt_pub = node->create_publisher<chcnav::msg::HcInspvatzcb>("devpvt", 1000);
+    gs_devimu_pub = node->create_publisher<chcnav::msg::HcRawimub>("devimu", 1000);
+
+    rclcpp::spin(node);
+    gs_devpvt_pub.reset();
+    gs_devimu_pub.reset();
+    rclcpp::shutdown();
 
     return 0;
 }
 
 // 处理各个协议的函数
-static void msg_deal__hcrawgnsspvatb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawimuib(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawodob(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawrtcmpb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawrtcmsb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawrtcmb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawimub(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawimuvb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawgsvb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcrawnmeab(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcinspvatb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcinspvatzcb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcpinfoltsb(const chcnav::hc_sentence::ConstPtr &msg);
-static void msg_deal__hcpinfonzb(const chcnav::hc_sentence::ConstPtr &msg);
+static void msg_deal__hcrawgnsspvatb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawimuib(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawodob(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawrtcmpb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawrtcmsb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawrtcmb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawimub(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawimuvb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawgsvb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcrawnmeab(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcinspvatb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcinspvatzcb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcpinfoltsb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
+static void msg_deal__hcpinfonzb(const chcnav::msg::HcSentence::ConstSharedPtr &msg);
 
 /**
  * @brief 处理华测协议的回调函数
  *
  * @param msg 接收到的数据
  * */
-static void hc_sentence_callback(const chcnav::hc_sentence::ConstPtr &msg)
+static void hc_sentence_callback(const chcnav::msg::HcSentence::ConstSharedPtr &msg)
 {
-    if (hc__cgi_check_crc32((uint8_t *)(&msg->data[0]), msg->data.size()) != 0)
+    if (msg->data.size() < 4 ||
+        hc__cgi_check_crc32(reinterpret_cast<const unsigned char *>(msg->data.data()), msg->data.size()) != 0)
     {
         fprintf(stderr, "crc32 check failed!\n");
         return;
@@ -78,9 +107,9 @@ static void hc_sentence_callback(const chcnav::hc_sentence::ConstPtr &msg)
     return;
 }
 
-static void msg_deal__hcinspvatzcb(const chcnav::hc_sentence::ConstPtr &msg)
+static void msg_deal__hcinspvatzcb(const chcnav::msg::HcSentence::ConstSharedPtr &msg)
 {
-    chcnav::hcinspvatzcb devpvt;
+    chcnav::msg::HcInspvatzcb devpvt;
 
     // devpvt的header使用原msg的header
     devpvt.header = msg->header;
@@ -95,7 +124,9 @@ static void msg_deal__hcinspvatzcb(const chcnav::hc_sentence::ConstPtr &msg)
         // gps 周 周内秒
         devpvt.week = *((unsigned short *)(&msg->data[22]));
         devpvt.second = *((double *)(&msg->data[24]));
-        devpvt.header.stamp = ros::Time(devpvt.week * 7.0 * 24.0 * 3600.0 + devpvt.second + 315964800.0 - g_leaps);
+        if (!assign_gps_stamp(devpvt.header.stamp, devpvt.week, devpvt.second, g_leaps)) {
+            return;
+        }
         
         // 经纬高
         devpvt.latitude = *((double *)(&msg->data[32]));
@@ -193,13 +224,13 @@ static void msg_deal__hcinspvatzcb(const chcnav::hc_sentence::ConstPtr &msg)
         for (int index = 0; index < 16; index++)
             devpvt.receiver[index] = *((unsigned char *)(&msg->data[276 + index]));
 
-        gs_devpvt_pub.publish(devpvt);
+        gs_devpvt_pub->publish(devpvt);
     }
 }
 
-static void msg_deal__hcrawimuib(const chcnav::hc_sentence::ConstPtr &msg)
+static void msg_deal__hcrawimuib(const chcnav::msg::HcSentence::ConstSharedPtr &msg)
 {
-    chcnav::hcrawimub devimu;
+    chcnav::msg::HcRawimub devimu;
 
     // devpvt的header使用原msg的header
     devimu.header = msg->header;
@@ -210,7 +241,9 @@ static void msg_deal__hcrawimuib(const chcnav::hc_sentence::ConstPtr &msg)
         // header的时间设置为gps时间
         devimu.week = *((unsigned short *)(&msg->data[22]));
         devimu.second = *((double *)(&msg->data[24]));
-        devimu.header.stamp = ros::Time(devimu.week * 7.0 * 24.0 * 3600.0 + devimu.second + 315964800.0 - g_leaps);
+        if (!assign_gps_stamp(devimu.header.stamp, devimu.week, devimu.second, g_leaps)) {
+            return;
+        }
 
         // xyz角速度
         devimu.angular_velocity.x = *((float *)(&msg->data[32]));
@@ -234,7 +267,7 @@ static void msg_deal__hcrawimuib(const chcnav::hc_sentence::ConstPtr &msg)
         // 预留
         devimu.receiver = *((unsigned char *)(&msg->data[63]));
 
-        gs_devimu_pub.publish(devimu);
+        gs_devimu_pub->publish(devimu);
     }
     //short 
     if (msg->data.size() == 34)
@@ -242,7 +275,9 @@ static void msg_deal__hcrawimuib(const chcnav::hc_sentence::ConstPtr &msg)
         // header的时间设置为gps时间
         devimu.week = *((unsigned short *)(&msg->data[8]));
         devimu.second = ((double)*((unsigned int *)(&msg->data[10]))) / 1000.0;
-        devimu.header.stamp = ros::Time(devimu.week * 7.0 * 24.0 * 3600.0 + devimu.second + 315964800.0 - g_leaps);
+        if (!assign_gps_stamp(devimu.header.stamp, devimu.week, devimu.second, g_leaps)) {
+            return;
+        }
 
         // xyz角速度
         devimu.angular_velocity.x = ((float)*((short *)(&msg->data[14]))) / 80.0;
@@ -266,6 +301,6 @@ static void msg_deal__hcrawimuib(const chcnav::hc_sentence::ConstPtr &msg)
         // 预留
         devimu.receiver = *((unsigned char *)(&msg->data[29]));
 
-        gs_devimu_pub.publish(devimu);
+        gs_devimu_pub->publish(devimu);
     }
 }

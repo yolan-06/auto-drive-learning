@@ -1,0 +1,7 @@
+<launch>
+  <arg name="waypoints_file" default="$(find-pkg-share pure_pursuit)/paths/simulation_path.csv"/>
+  <include file="$(find-pkg-share mpc_tracker)/launch/mpc_tracker.launch.xml">
+    <arg name="waypoints_file" value="$(var waypoints_file)"/>
+    <arg name="speed_in_kmh" value="true"/>
+  </include>
+</launch>

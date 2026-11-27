@@ -2,14 +2,12 @@
 // Created by chh3213 on 2022/11/24.
 //
 #include "pure_pursuit/Stanley.h"
-#include <tf2_eigen/tf2_eigen.h>
+#include <tf2_eigen/tf2_eigen.hpp>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-#include <tf/transform_broadcaster.h>
-#include <tf/transform_listener.h>
-#include <tf/transform_datatypes.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2/utils.h>
-#include <geometry_msgs/Pose.h>
+#include <geometry_msgs/msg/pose.hpp>
 
 namespace waypoint_follower
 {
@@ -56,7 +54,7 @@ namespace waypoint_follower
         int current_target_index = calTargetIndex();
         next_waypoint_number_ = current_target_index;
         //cout<<current_target_index<<endl;
-        geometry_msgs::Pose current_ref_pose;
+        geometry_msgs::msg::Pose current_ref_pose;
 
         static int k_final = 0;
         // 当计算出来的目标临近点索引大于等于参考轨迹上的最后一个点索引时
@@ -75,10 +73,10 @@ namespace waypoint_follower
             current_ref_pose = waypoints2[current_target_index];
         }
 
-        tf::Quaternion quat_vehicle;
-        tf::quaternionMsgToTF(current_pose_.orientation, quat_vehicle);
+        tf2::Quaternion quat_vehicle;
+        tf2::fromMsg(current_pose_.orientation, quat_vehicle);
         double roll_vehicle, pitch_vehicle, yaw_vehicle;//定义存储roll,pitch and yaw的容器
-        tf::Matrix3x3(quat_vehicle).getRPY(roll_vehicle, pitch_vehicle, yaw_vehicle); //进行转换
+        tf2::Matrix3x3(quat_vehicle).getRPY(roll_vehicle, pitch_vehicle, yaw_vehicle); //进行转换
         double psi = yaw_vehicle;
 
         double e_y;
@@ -101,19 +99,19 @@ namespace waypoint_follower
             current_ref_pose = waypoints2[current_target_index + 15];
         }
 
-        // tf::Quaternion quat_ref;
-        // tf::quaternionMsgToTF(current_ref_pose.orientation, quat_ref);
+        // tf2::Quaternion quat_ref;
+        // tf2::fromMsg(current_ref_pose.orientation, quat_ref);
         // double roll_ref, pitch_ref, yaw_ref;//定义存储roll,pitch and yaw的容器
-        // tf::Matrix3x3(quat_ref).getRPY(roll_ref, pitch_ref, yaw_ref); //进行转换
+        // tf2::Matrix3x3(quat_ref).getRPY(roll_ref, pitch_ref, yaw_ref); //进行转换
 
 
         // double psi_t = yaw_ref;
         double psi_t = atan2(current_ref_pose.position.y - current_pose_.position.y, current_ref_pose.position.x - current_pose_.position.x);
 
-        // tf::Quaternion quat_vehicle;
-        // tf::quaternionMsgToTF(current_pose_.orientation, quat_vehicle);
+        // tf2::Quaternion quat_vehicle;
+        // tf2::fromMsg(current_pose_.orientation, quat_vehicle);
         // double roll_vehicle, pitch_vehicle, yaw_vehicle;//定义存储roll,pitch and yaw的容器
-        // tf::Matrix3x3(quat_vehicle).getRPY(roll_vehicle, pitch_vehicle, yaw_vehicle); //进行转换
+        // tf2::Matrix3x3(quat_vehicle).getRPY(roll_vehicle, pitch_vehicle, yaw_vehicle); //进行转换
         // double psi = yaw_vehicle;
 
         // 计算横向误差e_y
@@ -170,32 +168,32 @@ namespace waypoint_follower
         return true;
     }
 
-    tf::Vector3 point2vector1(geometry_msgs::Point point)
+    tf2::Vector3 point2vector1(geometry_msgs::msg::Point point)
     {
-        tf::Vector3 vector(point.x, point.y, point.z);
+        tf2::Vector3 vector(point.x, point.y, point.z);
         return vector;
     }
 
-    double getPlaneDistance1(geometry_msgs::Point target1, geometry_msgs::Point target2)
+    double getPlaneDistance1(geometry_msgs::msg::Point target1, geometry_msgs::msg::Point target2)
     {
-        tf::Vector3 v1 = point2vector1(target1);
+        tf2::Vector3 v1 = point2vector1(target1);
         v1.setZ(0);
-        tf::Vector3 v2 = point2vector1(target2);
+        tf2::Vector3 v2 = point2vector1(target2);
         v2.setZ(0);
-        return tf::tfDistance(v1, v2);
+        return tf2::tf2Distance(v1, v2);
     }
 
-    geometry_msgs::Point calcRelativeCoordinate1(geometry_msgs::Point point_msg, geometry_msgs::Pose current_pose)
+    geometry_msgs::msg::Point calcRelativeCoordinate1(geometry_msgs::msg::Point point_msg, geometry_msgs::msg::Pose current_pose)
     {
-        tf::Transform inverse;
-        tf::poseMsgToTF(current_pose, inverse);
-        tf::Transform transform = inverse.inverse();
+        tf2::Transform inverse;
+        tf2::fromMsg(current_pose, inverse);
+        tf2::Transform transform = inverse.inverse();
 
-        tf::Point p;
-        pointMsgToTF(point_msg, p);
-        tf::Point tf_p = transform * p;
-        geometry_msgs::Point tf_point_msg;
-        pointTFToMsg(tf_p, tf_point_msg);
+        tf2::Vector3 p;
+        tf2::fromMsg(point_msg, p);
+        tf2::Vector3 tf_p = transform * p;
+        geometry_msgs::msg::Point tf_point_msg;
+        tf2::toMsg(tf_p, tf_point_msg);
 
         return tf_point_msg;
     }

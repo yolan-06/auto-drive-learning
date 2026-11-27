@@ -19,15 +19,23 @@ limitations under the License. */
 
 #include <boost/optional.hpp>
 
-#include <geometry_msgs/PoseStamped.h>
-#include <ros/ros.h>
-#include <ros/time.h>
-#include <rviz/display.h>
-#include <sensor_msgs/NavSatFix.h>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include <rviz_common/display.hpp>
+#include <rviz_common/transformation/frame_transformer.hpp>
+#include <QTimer>
+#include <rviz_common/properties/enum_property.hpp>
+#include <rviz_common/properties/float_property.hpp>
+#include <rviz_common/properties/int_property.hpp>
+#include <rviz_common/properties/ros_topic_property.hpp>
+#include <rviz_common/properties/string_property.hpp>
+#include <rviz_common/properties/tf_frame_property.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <tf2_ros/buffer.h>
 
-#include <OGRE/OgreMaterial.h>
-#include <OGRE/OgreVector3.h>
+#include <OgreMaterial.h>
+#include <OgreVector3.h>
 
 #include "coordinates.h"
 #include "ogre_tile.h"
@@ -41,14 +49,14 @@ class ManualObject;
 
 namespace rviz
 {
-class EnumProperty;
-class FloatProperty;
-class IntProperty;
+using rviz_common::properties::EnumProperty;
+using rviz_common::properties::FloatProperty;
+using rviz_common::properties::IntProperty;
 class PositionReferenceProperty;
-class Property;
-class RosTopicProperty;
-class StringProperty;
-class TfFrameProperty;
+using rviz_common::properties::Property;
+using rviz_common::properties::RosTopicProperty;
+using rviz_common::properties::StringProperty;
+using rviz_common::properties::TfFrameProperty;
 
 /**
  * @brief Whether the tiles should be transformed via an intermediate map frame,
@@ -63,7 +71,7 @@ enum class MapTransformType
 /**
  * @brief Displays a satellite map along the XY plane.
  */
-class AerialMapDisplay : public Display
+class AerialMapDisplay : public rviz_common::Display
 {
   Q_OBJECT
 public:
@@ -101,7 +109,7 @@ protected:
   /**
    * GPS topic callback
    */
-  void navFixCallback(sensor_msgs::NavSatFixConstPtr const& msg);
+  void navFixCallback(sensor_msgs::msg::NavSatFix::ConstSharedPtr const& msg);
 
   /**
    * Load images to cache (non-blocking)
@@ -112,7 +120,7 @@ protected:
    * Triggers texture update if the center-tile changed w.r.t. the current one.
    * Returns true if the tile has been actually updated.
    */
-  bool updateCenterTile(sensor_msgs::NavSatFixConstPtr const& msg);
+  bool updateCenterTile(sensor_msgs::msg::NavSatFix::ConstSharedPtr const& msg);
 
   /**
    * Generates the tile's render geometry and applies the requested textures
@@ -167,7 +175,7 @@ protected:
   /**
    * Called periodically to update TF_FRAME position references. 
    */
-  void tfReferencePeriodicUpdate(const ros::TimerEvent&);
+  void tfReferencePeriodicUpdate();
 
   /**
    * Tile with associated Ogre data
@@ -187,7 +195,8 @@ protected:
   std::vector<MapObject> objects_;
 
   /// the subscriber for the NavSatFix topic
-  ros::Subscriber navsat_fix_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr navsat_fix_sub_;
+  rclcpp::Node::SharedPtr ros_node_;
 
   // properties
   RosTopicProperty* topic_property_;
@@ -237,7 +246,7 @@ protected:
   /// whether we need to re-query and re-assemble the tiles
   bool dirty_{ false };
   /// the last NavSatFix message that lead to updating the tiles
-  sensor_msgs::NavSatFixConstPtr ref_fix_{ nullptr };
+  sensor_msgs::msg::NavSatFix::ConstSharedPtr ref_fix_{ nullptr };
   /// lat/lon of the reference position that lead to updating the tiles
   boost::optional<WGSCoordinate> ref_coords_;
   /// caches tile images, hashed by their fetch URL
@@ -245,15 +254,14 @@ protected:
   /// Last request()ed tile id (which is the center tile)
   boost::optional<TileId> center_tile_{ boost::none };
   /// translation of the center-tile w.r.t. the map/utm frame
-  geometry_msgs::PoseStamped center_tile_pose_;
+  geometry_msgs::msg::PoseStamped center_tile_pose_;
 
   /// buffer for tf lookups not related to fixed-frame
-  std::shared_ptr<tf2_ros::Buffer const> tf_buffer_{ nullptr };
+  std::shared_ptr<rviz_common::transformation::FrameTransformer> tf_buffer_;
   
   /// timeout for periodic TF_FRAME reference update
-  ros::Duration tf_reference_update_duration_;
   /// timer that updates the reference position when using TF_FRAME references
-  ros::Timer tf_reference_update_timer_;
+  QTimer tf_reference_update_timer_;
 };
 
 }  // namespace rviz

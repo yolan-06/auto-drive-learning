@@ -1,64 +1,15 @@
-<a href="#"><img src="https://img.shields.io/badge/c++-%2300599C.svg?style=flat&logo=c%2B%2B&logoColor=white"></img></a>
-  <a href="#"><img src="https://img.shields.io/github/stars/chengwei0427/simple_gnss_localizer"></img></a>
-  <a href="#"><img src="https://img.shields.io/github/forks/chengwei0427/simple_gnss_localizer"></img></a>
-  <a href="#"><img src="https://img.shields.io/github/repo-size/chengwei0427/simple_gnss_localizer"></img></a>
-  <a href="https://github.com/chengwei0427/simple_gnss_localizer/issues"><img src="https://img.shields.io/github/issues/chengwei0427/simple_gnss_localizer"></img></a>
-  <a href="https://github.com/chengwei0427/simple_gnss_localizer/graphs/contributors"><img src="https://img.shields.io/github/contributors/chengwei0427/simple_gnss_localizer?color=blue"></img></a>
+# GNSS 定位
 
-# simple_gnss_localizer
-A simple GNSS positioning and display demo
+`gnss_localizer` 把接收机的经纬高转换为局部 ENU 坐标。启动前在仓库根目录加载 ROS 2 工作区。
 
-- Use longitude-latitude-altitude(gnss) only, and computing direction information;
-- Display positions on the Google Maps;
-
-<div align="center">
-<img src="./doc/gnss_localizer.png" width="1000px">
-</div>
-
-### video
-[bilibili tutorial video](https://www.bilibili.com/video/BV1ZL4y1V7QF?spm_id_from=333.337.search-card.all.click)
-
-
-## Dependency
-
--[ROS]
-
--[rviz_satellite](https://github.com/nobleo/rviz_satellite):copy to the catkin_ws,and ```catkin_make -DCATKIN_WITHELIST_PACKAGES="rviz_satellite"```
-
-## Install
-
-Use the following commands to download and compile the package.
-
-```
-cd ~/catkin_ws/src
-git clone https://github.com/chengwei0427/simple_gnss_localizer.git
-cd ..
-catkin_make -DCATKIN_WITHELIST_PACKAGES="gnss_localizer"
+```bash
+source ./ros2_env.sh
+source install/local_setup.bash
+ros2 launch gnss_localizer run.launch.xml
 ```
 
-## Other notes
+默认输入为华测 `/chcnav/devpvt`，输出 `/gnss_pose`。使用 `run_new.launch.xml` 可改用 `/gps/fix` 上的 `sensor_msgs/msg/NavSatFix`。两种入口都接受 `ori_lat`、`ori_lon`、`ori_alt`、`load_origin` 和 `save_origin` 参数。使用随参考路径记录的原点坐标，定位器和路径显示工具会读取同一组原点。
 
-1. adjust the topic
-change the topic ```/fix``` to your gnss topic,or use ```remap```
+可以用 `ros2 bag play <bag目录>` 回放已录制的 ROS 2 数据。卫星地图示例由独立的 `rviz_satellite` 包提供。
 
-2. check the ```NavSatFix``` status in ```GNSSCallback```
-
-3. after run your bag(contain gps topic), you could get ```first gnss:30.20230164,120.26021482,14.14500000```,change the the param ```ori_lat,ori_lon,ori_alt``` in```run.launch``` and ```ref_point=[30.20230164,120.26021482,14.14500000]``` in ```scripts/path_client_copy.py```
-
-4. reopen the ```run.launch``` and replay your bag.
-
-## Run the package
-
-1. Run the launch file:
-```
-roslaunch gnss_localizer run.launch
-```
-
-2. Play existing bag files:
-```
-rosbag play your-bag.bag --clock
-```
-
-## Acknowledgements
-The gnss_localizer is implemented based on Autoware-AI;
-Thanks rviz_satellite and Autoware-AI;
+定位实现参考了 Autoware-AI。上游定位项目见 [simple_gnss_localizer](https://github.com/chengwei0427/simple_gnss_localizer)。

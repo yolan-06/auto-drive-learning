@@ -1,0 +1,31 @@
+<launch>
+  <arg name="waypoints_file" default="$(find-pkg-share pure_pursuit)/paths/simulation_path.csv"/>
+  <arg name="controller" default="pure_pursuit">
+    <choice value="pure_pursuit"/>
+    <choice value="stanley"/>
+    <choice value="LQR"/>
+    <choice value="LQR_raw"/>
+    <choice value="mpc_tracker"/>
+  </arg>
+  <arg name="output_dir" default="output"/>
+  <arg name="start_lateral_offset" default="0.35"/>
+
+  <group>
+    <let name="sigterm_timeout" value="15"/>
+    <push-ros-namespace namespace="tracking_sim"/>
+    <node pkg="pure_pursuit" exec="kinematic_vehicle.py" output="screen" on_exit="shutdown">
+      <remap from="/tf" to="tf"/>
+      <param name="waypoints_file" value="$(var waypoints_file)"/>
+      <param name="start_lateral_offset" value="$(var start_lateral_offset)"/>
+    </node>
+    <include file="$(find-pkg-share pure_pursuit)/launch/$(var controller).launch.xml">
+      <arg name="waypoints_file" value="$(var waypoints_file)"/>
+    </include>
+    <include file="$(find-pkg-share pure_pursuit)/launch/frenet_test.launch.xml">
+      <arg name="waypoints_file" value="$(var waypoints_file)"/>
+      <arg name="output_dir" value="$(var output_dir)"/>
+      <arg name="record_on_start" value="true"/>
+      <arg name="track_progress" value="true"/>
+    </include>
+  </group>
+</launch>

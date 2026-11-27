@@ -1,0 +1,42 @@
+<launch>
+    <arg name="canbus_type" default="1"/>
+    <arg name="main_can_id" default="2"/>
+    <arg name="debug_can_id" default="1"/>
+    <arg name="can_eth_card" default="eth0"/>
+    <arg name="can1_remote_ip" default="192.168.1.10"/>
+    <arg name="can1_remote_port" default="4001"/>
+    <arg name="can2_remote_ip" default="192.168.1.10"/>
+    <arg name="can2_remote_port" default="4002"/>
+    <arg name="local_ip" default="192.168.1.136"/>
+    <arg name="local_port" default="8002"/>
+    <arg name="debug_mode" default="false"/>
+    <arg name="show_sending_msg" default="false"/>
+    <arg name="car_type" default="JD03"/>
+    <arg name="vehicle_weight" default="30.0"/>
+
+    <node pkg="can_bridge" name="can_bridge" exec="can_bridge_node" output="screen">
+        <!--  0:usb2can; 1:eth_can_udp -->
+        <param name="canbus_type" value="$(var canbus_type)" type="int"/>
+
+        <!-- USB2CAN -->
+        <param name="main_can_id" value="$(var main_can_id)" type="int"/>         <!--1:CAN1 2:CAN2  -->
+        <param name="debug_can_id" value="$(var debug_can_id)" type="int"/>
+
+        <!-- EthCan_UDP -->
+        <param name="can_eth_card" value="$(var can_eth_card)" type="str"/>
+        <param name="can1_remote_ip" value="$(var can1_remote_ip)" type="str"/>
+        <param name="can1_remote_port" value="$(var can1_remote_port)" type="int"/>
+        <param name="can2_remote_ip" value="$(var can2_remote_ip)" type="str"/>
+        <param name="can2_remote_port" value="$(var can2_remote_port)" type="int"/>
+        <param name="local_ip" value="$(var local_ip)" type="str"/>
+        <param name="local_port" value="$(var local_port)" type="int"/>
+
+        <!-- Common -->
+        <param name="debug_mode" value="$(var debug_mode)" type="bool"/>
+        <param name="show_sending_msg" value="$(var show_sending_msg)" type="bool"/>
+        <!-- Optional value: NWD, JD01, JD02, JD03, TD -->
+        <param name="car_type" value="$(var car_type)" type="str"/>
+        <param name="vehicle_weight" value="$(var vehicle_weight)" type="float"/>
+    </node>
+
+</launch>

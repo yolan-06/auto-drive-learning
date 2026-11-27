@@ -1,32 +1,37 @@
-#!/usr/bin/env python2
-# -*- coding: utf-8 -*-
+#!/usr/bin/env python3
 
-import rospy
-import pandas as pd
+import csv
+from pathlib import Path
+
+import rclpy
+from ament_index_python.packages import get_package_share_directory
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 import numpy as np
 import math
 from geometry_msgs.msg import PoseStamped
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import tf.transformations as tf
 
-class FrenetPlanner:
+class FrenetPlanner(Node):
     def __init__(self):
         # 初始化ROS节点
-        rospy.init_node('frenet_planner_node', anonymous=True)
+        super().__init__('frenet_planner_node', enable_rosout=False)
 
         # --- 从参数服务器获取参数 ---
-        self.path_file = rospy.get_param('~path_file', 'global_path_with_velocity.csv')
-        self.pose_topic = rospy.get_param('~pose_topic', '/gnss_pose')
-        self.trigger_distance = rospy.get_param('~trigger_distance', 5.0)
+        self.path_file = self.declare_parameter('path_file', str(Path(get_package_share_directory('pure_pursuit')) / 'paths' / 'global_path_with_velocity.csv')).value
+        self.pose_topic = self.declare_parameter('pose_topic', '/gnss_pose').value
+        self.trigger_distance = self.declare_parameter('trigger_distance', 5.0).value
         # 新增：输出文件的参数，带有默认值
-        self.output_sl_file = rospy.get_param('~output_sl_file', 'sl_data.csv')
-        self.output_graph_file = rospy.get_param('~output_graph_file', 'sl_graph.png')
+        self.output_sl_file = self.declare_parameter('output_sl_file', 'sl_data.csv').value
+        self.output_graph_file = self.declare_parameter('output_graph_file', 'sl_graph.png').value
 
         # 读取参考路径
         self.ref_path = self.load_path()
         if self.ref_path is None:
-            rospy.signal_shutdown("Failed to load path file.")
-            return
+            raise ValueError(f"Failed to load path file {self.path_file}")
 
         # 预计算路径的累积距离（s坐标）
         self.ref_s = self.calculate_s_coordinates()
@@ -37,22 +42,23 @@ class FrenetPlanner:
         self.l_data = []
 
         # 订阅车辆位姿话题
-        self.pose_sub = rospy.Subscriber(self.pose_topic, PoseStamped, self.pose_callback)
+        self.pose_sub = self.create_subscription(PoseStamped, self.pose_topic, self.pose_callback, qos_profile_sensor_data)
 
         # 设置ROS关闭时的统一回调函数
-        rospy.on_shutdown(self.shutdown_hook)
 
-        rospy.loginfo("Frenet Planner Node is running. Waiting for pose messages...")
+        self.get_logger().info("Frenet Planner Node is running. Waiting for pose messages...")
 
     def load_path(self):
         """从CSV文件加载路径点"""
         try:
-            df = pd.read_csv(self.path_file)
-            path = df[['x', 'y']].values
-            rospy.loginfo("Path loaded successfully with %d waypoints.", len(path))
+            with open(self.path_file, newline='') as source:
+                path = np.array([(float(row['x']), float(row['y'])) for row in csv.DictReader(source)])
+            if len(path) < 2:
+                raise ValueError('Expected at least two waypoints')
+            self.get_logger().info("Path loaded successfully with %d waypoints." % (len(path),))
             return path
         except Exception as e:
-            rospy.logerr("Error loading path file: %s", e)
+            self.get_logger().error("Error loading path file: %s" % (e,))
             return None
 
     def calculate_s_coordinates(self):
@@ -114,35 +120,37 @@ class FrenetPlanner:
             distance_to_start = math.sqrt((current_x - first_point[0])**2 + (current_y - first_point[1])**2)
             if distance_to_start < self.trigger_distance:
                 self.is_triggered = True
-                rospy.loginfo("Vehicle has approached the starting point. Starting SL data collection.")
+                self.get_logger().info("Vehicle has approached the starting point. Starting SL data collection.")
         
         if self.is_triggered:
             # 此处传递 current_yaw 实际上没有被 cartesian_to_frenet 使用，但保留接口以备将来扩展
             orientation_q = msg.pose.orientation
-            _, _, current_yaw = tf.euler_from_quaternion([orientation_q.x, orientation_q.y, orientation_q.z, orientation_q.w])
+            current_yaw = math.atan2(2 * (orientation_q.w * orientation_q.z + orientation_q.x * orientation_q.y),
+                                     1 - 2 * (orientation_q.y**2 + orientation_q.z**2))
             s, l = self.cartesian_to_frenet(current_x, current_y, current_yaw)
             self.s_data.append(s)
             self.l_data.append(l)
-            rospy.loginfo_throttle(1.0, "Current Frenet coordinates: s=%.2f, l=%.2f", s, l)
+            self.get_logger().info("Current Frenet coordinates: s=%.2f, l=%.2f" % (s, l,), throttle_duration_sec=1.0)
 
     # --- 新增和修改的函数 ---
 
     def save_sl_to_csv(self):
         """将收集到的s和l数据保存到CSV文件"""
-        rospy.loginfo("Attempting to save S-L data to CSV...")
+        self.get_logger().info("Attempting to save S-L data to CSV...")
         try:
             # 将s和l数据整合成一个字典，然后创建DataFrame
             sl_data_dict = {'s': self.s_data, 'l': self.l_data}
-            df = pd.DataFrame(sl_data_dict)
-            # 保存为CSV，不包含索引列
-            df.to_csv(self.output_sl_file, index=False)
-            rospy.loginfo("S-L data saved successfully to %s", self.output_sl_file)
+            with open(self.output_sl_file, 'w', newline='') as output:
+                writer = csv.writer(output)
+                writer.writerow(sl_data_dict)
+                writer.writerows(zip(*sl_data_dict.values()))
+            self.get_logger().info("S-L data saved successfully to %s" % (self.output_sl_file,))
         except Exception as e:
-            rospy.logerr("Error saving S-L data to CSV: %s", e)
+            self.get_logger().error("Error saving S-L data to CSV: %s" % (e,))
 
     def generate_sl_graph(self):
         """生成并保存S-L图"""
-        rospy.loginfo("Attempting to generate S-L graph...")
+        self.get_logger().info("Attempting to generate S-L graph...")
         try:
             plt.figure(figsize=(10, 6))
             plt.plot(self.s_data, self.l_data, marker='.', linestyle='-', markersize=2)
@@ -151,15 +159,15 @@ class FrenetPlanner:
             plt.title('S-L Graph of Vehicle Trajectory')
             plt.grid(True)
             plt.savefig(self.output_graph_file)
-            rospy.loginfo("S-L graph saved to %s", self.output_graph_file)
+            self.get_logger().info("S-L graph saved to %s" % (self.output_graph_file,))
         except Exception as e:
-            rospy.logerr("Error generating S-L graph: %s", e)
+            self.get_logger().error("Error generating S-L graph: %s" % (e,))
 
     def shutdown_hook(self):
         """节点关闭时执行的操作，统一处理数据保存"""
-        rospy.loginfo("Shutting down Frenet Planner Node. Saving data...")
+        self.get_logger().info("Shutting down Frenet Planner Node. Saving data...")
         if not self.s_data or not self.l_data:
-            rospy.loginfo("No data collected. Nothing to save.")
+            self.get_logger().info("No data collected. Nothing to save.")
             return
         
         # 调用两个函数，分别保存CSV和图像
@@ -167,8 +175,18 @@ class FrenetPlanner:
         self.generate_sl_graph()
 
 if __name__ == '__main__':
+    rclpy.init()
+    node = None
     try:
-        FrenetPlanner()
-        rospy.spin()
-    except rospy.ROSInterruptException:
+        node = FrenetPlanner()
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    finally:
+        try:
+            if node is not None:
+                node.shutdown_hook()
+        finally:
+            if node is not None:
+                node.destroy_node()
+            rclpy.try_shutdown()

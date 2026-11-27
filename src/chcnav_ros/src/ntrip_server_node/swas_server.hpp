@@ -9,6 +9,8 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
@@ -26,13 +28,21 @@ using namespace std;
 
 class swas_server
 {
-protected:
-    swas_sdk_config_t sdk_config;
+    template <size_t N>
+    static void copy_field(swas_uint8_t (&field)[N], const string &value)
+    {
+        memset(field, 0, N);
+        memcpy(field, value.data(), std::min(N, value.size()));
+    }
 
-    swas_char_t swas_status = SWAS_FALSE;
-    swas_char_t auth_success_flag = SWAS_FALSE;
-    swas_char_t calib_success_flag = SWAS_FALSE;
-    swas_char_t socket_connect_flag = SWAS_FALSE;
+protected:
+    swas_sdk_config_t sdk_config{};
+    bool sdk_initialized = false;
+
+    std::atomic<swas_char_t> swas_status{SWAS_FALSE};
+    std::atomic<swas_char_t> auth_success_flag{SWAS_FALSE};
+    std::atomic<swas_char_t> calib_success_flag{SWAS_FALSE};
+    std::atomic<swas_char_t> socket_connect_flag{SWAS_FALSE};
 
 public:
     swas_server(){};
@@ -49,12 +59,12 @@ public:
      * @param app_id
      * @param coordinate
      * */
-    void set_sn_device(string sn, string snkey, string app_id, swas_sdk_coordinate_value_e coordinate)
+    void set_sn_device(const string &sn, const string &snkey, const string &app_id, swas_sdk_coordinate_value_e coordinate)
     {
         this->sdk_config.login_type = SWAS_SDK_LOGIN_TYPE_SN_DEVICE_ID;
-        memcpy(this->sdk_config.sn_land.sn, sn.c_str(), SWAS_SDK_MAX_SN_LEN);
-        memcpy(this->sdk_config.key, snkey.c_str(), SWAS_SDK_MAX_KEY_LEN);
-        memcpy(this->sdk_config.appID, app_id.c_str(), SWAS_SDK_MAX_APP_ID_LEN);
+        copy_field(this->sdk_config.sn_land.sn, sn);
+        copy_field(this->sdk_config.key, snkey);
+        copy_field(this->sdk_config.appID, app_id);
         this->sdk_config.coordinate_type = coordinate;
     }
 
@@ -67,13 +77,14 @@ public:
      * @param app_id
      * @param coordinate
      * */
-    void set_user_password(string username, string password, string snkey, string app_id, swas_sdk_coordinate_value_e coordinate)
+    void set_user_password(const string &username, const string &password, const string &snkey, const string &app_id,
+                           swas_sdk_coordinate_value_e coordinate)
     {
         this->sdk_config.login_type = SWAS_SDK_LOGIN_TYPE_USER_PASSWORD;
-        memcpy(this->sdk_config.username_password.username, username.c_str(), SWAS_SDK_MAX_USERNAME_LEN);
-        memcpy(this->sdk_config.username_password.password, password.c_str(), SWAS_SDK_MAX_PASSWORD_LEN);
-        memcpy(this->sdk_config.key, snkey.c_str(), SWAS_SDK_MAX_KEY_LEN);
-        memcpy(this->sdk_config.appID, app_id.c_str(), SWAS_SDK_MAX_APP_ID_LEN);
+        copy_field(this->sdk_config.username_password.username, username);
+        copy_field(this->sdk_config.username_password.password, password);
+        copy_field(this->sdk_config.key, snkey);
+        copy_field(this->sdk_config.appID, app_id);
         this->sdk_config.coordinate_type = coordinate;
     }
 
@@ -86,14 +97,15 @@ public:
      * @param username
      * @param password
      * */
-    void set_third_cors(string host, swas_uint16_t port, string mountpoint, string username, string password)
+    void set_third_cors(const string &host, swas_uint16_t port, const string &mountpoint,
+                        const string &username, const string &password)
     {
         this->sdk_config.login_type = SWAS_SDK_LOGIN_TYPE_THIRD_CORS;
-        memcpy(this->sdk_config.third_cors.third_addr.sin_addr, host.c_str(), SWAS_SOCKET_MAX_ADDR_LEN);
+        copy_field(this->sdk_config.third_cors.third_addr.sin_addr, host);
         this->sdk_config.third_cors.third_addr.sin_port = port;
-        memcpy(this->sdk_config.third_cors.mountpoint, mountpoint.c_str(), SWAS_SDK_MAX_THIRD_MOUNTPOINT_LEN);
-        memcpy(this->sdk_config.third_cors.username, username.c_str(), SWAS_SDK_MAX_THIRD_NAME_LEN);
-        memcpy(this->sdk_config.third_cors.password, password.c_str(), SWAS_SDK_MAX_THIRD_PASSWORD_LEN);
+        copy_field(this->sdk_config.third_cors.mountpoint, mountpoint);
+        copy_field(this->sdk_config.third_cors.username, username);
+        copy_field(this->sdk_config.third_cors.password, password);
     }
 
     /**
@@ -139,10 +151,10 @@ public:
         this->calib_success_flag = SWAS_FALSE;
         this->socket_connect_flag = SWAS_FALSE;
 
-        if (swas_sdk_cleanup() == 0)
+        if (!sdk_initialized)
             return SWAS_SDK_STA_OK;
-        else
-            return SWAS_SDK_NOT_READY;
+        sdk_initialized = false;
+        return swas_sdk_cleanup() == 0 ? SWAS_SDK_STA_OK : SWAS_SDK_NOT_READY;
     }
 
     /*********************************************************

@@ -1,0 +1,35 @@
+<!-- -->
+<launch>
+  <arg name="use_sim_time" default="false"/>
+  <arg name="waypoints_file" default="$(find-pkg-share pure_pursuit)/paths/global_path_with_velocity.csv"/>
+  <!-- 设置必要的配置参数 -->
+  <arg name="is_linear_interpolation" default="True"/>
+  <arg name="publishes_for_steering_robot" default="False"/>
+  <arg name="add_virtual_end_waypoints" default="True"/>
+  <arg name="const_lookahead_distance" default="1"/>
+  <arg name="const_velocity" default="5.0"/>
+  <arg name="lookahead_ratio" default="2.0"/>
+  <arg name="minimum_lookahead_distance" default="6.0"/>
+  <arg name="k_stanley" default="1.5"/>
+  <arg name="wheel_base" default="0.9"/>
+
+  <!-- 0 = waypoints, 1 = provided constant velocity -->
+  <arg name="velocity_source" default="0"/>
+
+  <!-- rosrun waypoint_follower pure_pursuit -->
+  <!-- 启动相关节点，并配置相应的参数 -->
+  <node pkg="pure_pursuit" exec="stanley" name="stanley" output="screen">
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+    <param name="waypoints_file" value="$(var waypoints_file)"/>
+    <param name="is_linear_interpolation" value="$(var is_linear_interpolation)"/>
+    <param name="publishes_for_steering_robot" value="$(var publishes_for_steering_robot)"/>
+    <param name="add_virtual_end_waypoints" value="$(var add_virtual_end_waypoints)"/>
+    <param name="const_lookahead_distance" value="$(var const_lookahead_distance)"/>
+    <param name="const_velocity" value="$(var const_velocity)"/>
+    <param name="lookahead_ratio" value="$(var lookahead_ratio)"/>
+    <param name="minimum_lookahead_distance" value="$(var minimum_lookahead_distance)"/>
+    <param name="velocity_source" value="$(var velocity_source)"/>
+    <param name="k_stanley" value="$(var k_stanley)"/>
+    <param name="wheel_base" value="$(var wheel_base)"/>
+  </node>
+</launch>

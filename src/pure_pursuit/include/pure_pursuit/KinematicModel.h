@@ -8,7 +8,6 @@
 #include <vector>
 #include <cmath>
 #include <Eigen/Dense>
-#include <ros/ros.h>
 
 using namespace std;
 using namespace Eigen;
